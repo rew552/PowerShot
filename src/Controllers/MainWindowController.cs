@@ -45,6 +45,9 @@ namespace PowerShot.Controllers
 
         // Explorer
         private ListView _explorerListView;
+        private FileSystemWatcher _folderWatcher;
+        private readonly DispatcherTimer _folderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        private bool _restoringSelection;
         private Button _backButton;
         private TextBlock _pathDisplay;
         private Button _newFolderButton;
@@ -70,8 +73,7 @@ namespace PowerShot.Controllers
             _session = session;
             Saved = false;
 
-            string projectRoot = Path.GetDirectoryName(scriptDir);
-            string rootPath = Path.GetFullPath(Path.Combine(projectRoot, settings.SaveFolder));
+            string rootPath = SettingsManager.ResolveSaveFolder(scriptDir, settings.SaveFolder);
             _rootBoundary = NormalizePath(rootPath);
             _currentDirectory = ResolveInitialDirectory(rootPath);
 
@@ -122,7 +124,11 @@ namespace PowerShot.Controllers
                 _settingsToolButton.Click += SettingsToolButton_Click;
 
             _backButton.Click += BackButton_Click;
+            ((Button)_window.FindName("RefreshButton")).Click += (s, e) => ReloadDirectory();
+            _folderTimer.Tick += (s, e) => RefreshExplorer();
+            _window.Closed += (s, e) => StopWatchingDirectory();
             _explorerListView.MouseDoubleClick += ExplorerListView_MouseDoubleClick;
+            _explorerListView.KeyDown += ExplorerListView_KeyDown;
             _explorerListView.SelectionChanged += ExplorerListView_SelectionChanged;
             _explorerListView.PreviewMouseLeftButtonUp += ExplorerListView_PreviewMouseLeftButtonUp;
 
@@ -204,7 +210,8 @@ namespace PowerShot.Controllers
             if (_capturedBitmap != null) RedrawPreview();
 
             UpdatePathDisplay();
-            if (Directory.Exists(_currentDirectory)) RefreshExplorer();
+            WatchDirectory();
+            RefreshExplorer();
 
             // Initial focus on prefix entry
             ((TextBox)_window.FindName("PrefixTextBox")).Focus();
@@ -218,47 +225,83 @@ namespace PowerShot.Controllers
             string normalizedRoot = _rootBoundary + Path.DirectorySeparatorChar;
             if (!normalizedTarget.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase)) return;
             if (!Directory.Exists(path)) return;
+            SetCurrentDirectory(path);
+        }
 
+        private void SetCurrentDirectory(string path)
+        {
             _currentDirectory = path;
             _session.LastDirectory = path;
             UpdatePathDisplay();
+            WatchDirectory();
             RefreshExplorer();
             _fileNameComposer.Refresh();
         }
 
         private void UpdatePathDisplay()
         {
-            string root = _rootBoundary.TrimEnd('\\');
-            string current = NormalizePath(_currentDirectory).TrimEnd('\\');
+            string rootName = Path.GetFileName(_rootBoundary);
+            if (string.IsNullOrEmpty(rootName)) rootName = _rootBoundary + Path.DirectorySeparatorChar;
+            string relative = NormalizePath(_currentDirectory).Substring(_rootBoundary.Length).TrimStart('\\', '/');
+            _pathDisplay.Text = Path.Combine(rootName, relative);
+            _pathDisplay.ToolTip = _currentDirectory;
+            _backButton.IsEnabled = relative.Length > 0;
+        }
 
-            if (current.Equals(root, StringComparison.OrdinalIgnoreCase))
+        private void WatchDirectory()
+        {
+            StopWatchingDirectory();
+            try
             {
-                _pathDisplay.Text = @".\";
+                _folderWatcher = new FileSystemWatcher(_currentDirectory);
+                _folderWatcher.Created += OnDirectoryChanged;
+                _folderWatcher.Deleted += OnDirectoryChanged;
+                _folderWatcher.Renamed += OnDirectoryChanged;
+                _folderWatcher.Changed += OnDirectoryChanged;
+                _folderWatcher.Error += OnDirectoryChanged;
+                _folderWatcher.EnableRaisingEvents = true;
             }
-            else if (current.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            catch (Exception ex)
             {
-                string relative = current.Substring(root.Length).TrimStart('\\', '/');
-                _pathDisplay.Text = string.IsNullOrEmpty(relative) ? @".\" : @".\" + relative;
-            }
-            else
-            {
-                _pathDisplay.Text = Path.GetFileName(current);
+                StopWatchingDirectory();
+                Console.WriteLine("  [Warn] 一覧を自動更新できません: " + ex.Message);
             }
         }
 
-        private ExplorerItem CreateExplorerItem(FileSystemInfo fsi, bool isDirectory)
+        private void StopWatchingDirectory()
         {
-            return new ExplorerItem
-            {
-                Name = fsi.Name,
-                FullPath = fsi.FullName,
-                IsDirectory = isDirectory,
-                LastModified = fsi.LastWriteTime
-            };
+            _folderTimer.Stop();
+            var watcher = _folderWatcher;
+            _folderWatcher = null;
+            if (watcher != null) watcher.Dispose();
         }
 
-        private void RefreshExplorer()
+        private void OnDirectoryChanged(object sender, EventArgs e)
         {
+            _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (sender != _folderWatcher) return; // The window closed or moved to another folder.
+                // An overflow loses events, but the watcher can still report later changes.
+                var error = e as ErrorEventArgs;
+                if (error != null && !(error.GetException() is InternalBufferOverflowException))
+                    StopWatchingDirectory();
+                _folderTimer.Stop();
+                _folderTimer.Start();
+            }));
+        }
+
+        // Only an explicit refresh may change the name the user is about to save.
+        private void ReloadDirectory()
+        {
+            // A renamed folder keeps its original watcher even if the same path is recreated.
+            WatchDirectory();
+            if (RefreshExplorer()) _fileNameComposer.RefreshIfAutomatic();
+        }
+
+        private bool RefreshExplorer()
+        {
+            _folderTimer.Stop();
+            var error = (TextBlock)_window.FindName("ExplorerError");
             var items = new List<ExplorerItem>();
             try
             {
@@ -266,13 +309,28 @@ namespace PowerShot.Controllers
 
                 items.AddRange(dirInfo.EnumerateDirectories()
                     .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
-                    .Select(d => CreateExplorerItem(d, true)));
+                    .Select(ExplorerItem.FromFileSystemInfo));
 
                 items.AddRange(dirInfo.EnumerateFiles()
                     .OrderBy(f => f.Name)
-                    .Select(f => CreateExplorerItem(f, false)));
+                    .Select(ExplorerItem.FromFileSystemInfo));
 
-                _explorerListView.ItemsSource = items;
+                var selected = _explorerListView.SelectedItems.Cast<ExplorerItem>()
+                    .ToDictionary(item => item.FullPath);
+                _restoringSelection = true;
+                try
+                {
+                    _explorerListView.ItemsSource = items;
+                    foreach (var item in items)
+                    {
+                        ExplorerItem previous;
+                        if (!selected.TryGetValue(item.FullPath, out previous)) continue;
+                        item.CaptureIdentity();
+                        if (item.Matches(previous)) _explorerListView.SelectedItems.Add(item);
+                    }
+                }
+                finally { _restoringSelection = false; }
+                error.Visibility = Visibility.Collapsed;
 
                 // Auto-resize first column to content
                 GridView gv = _explorerListView.View as GridView;
@@ -291,12 +349,16 @@ namespace PowerShot.Controllers
                         }
                     }), System.Windows.Threading.DispatcherPriority.Loaded);
                 }
+                return true;
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    string.Format("フォルダの読み込みに失敗しました:\n{0}", ex.Message),
-                    "PowerShot", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (ex is DirectoryNotFoundException) StopWatchingDirectory();
+                _explorerListView.ItemsSource = null;
+                error.Text = "一覧を読み込めません。\n保存先を確認して F5 で再試行してください。";
+                error.ToolTip = ex.Message;
+                error.Visibility = Visibility.Visible;
+                return false;
             }
         }
 
@@ -336,6 +398,8 @@ namespace PowerShot.Controllers
             int count = _explorerListView.SelectedItems.Count;
             if (_deleteButton != null) _deleteButton.IsEnabled = count > 0;
 
+            if (_restoringSelection) return;
+            foreach (ExplorerItem added in e.AddedItems) added.CaptureIdentity();
             if (count != 1) return;
             var item = _explorerListView.SelectedItem as ExplorerItem;
             if (item == null || item.IsDirectory) return;
@@ -406,31 +470,44 @@ namespace PowerShot.Controllers
             }
         }
 
+        private void ExplorerListView_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None ||
+                !_explorerListView.IsKeyboardFocusWithin) return;
+
+            e.Handled = true;
+            if (!e.IsRepeat) DeleteButton_Click(sender, e);
+        }
+
         private void DeleteButton_Click(object sender, RoutedEventArgs e)
         {
             var selectedItems = _explorerListView.SelectedItems.Cast<ExplorerItem>().ToList();
             if (selectedItems.Count == 0) return;
 
-            string msg = selectedItems.Count == 1
-                ? string.Format("「{0}」を完全に削除してもよろしいですか？\nこの操作は元に戻せません。", selectedItems[0].Name)
-                : string.Format("選択された {0} 個の項目を完全に削除してもよろしいですか？\nこの操作は元に戻せません。", selectedItems.Count);
+            const int displayLimit = 5;
+            string msg = string.Format("選択した {0} 件をごみ箱に移動しますか？\n\n", selectedItems.Count) +
+                string.Join("\n", selectedItems.Take(displayLimit).Select(item =>
+                    (item.IsDirectory ? "[フォルダ] " : "") + item.Name));
+            if (selectedItems.Count > displayLimit) msg += "\nほか " + (selectedItems.Count - displayLimit) + " 件";
+            if (selectedItems.Any(item => item.IsDirectory)) msg += "\n\nフォルダ内の項目もすべて移動します。";
 
-            var result = MessageBox.Show(msg, "PowerShot - 削除の確認", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            var result = MessageBox.Show(_window, msg, "PowerShot - ごみ箱への移動",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
             if (result != MessageBoxResult.Yes) return;
 
             try
             {
-                foreach (var item in selectedItems)
-                {
-                    if (item.IsDirectory) Directory.Delete(item.FullPath, true);
-                    else File.Delete(item.FullPath);
-                }
-                RefreshExplorer();
+                if (selectedItems.Any(item => !item.IsCurrent()))
+                    throw new IOException("選択時と同じ項目か確認できないため、移動を中止しました。一覧を確認してください。");
+
+                RecycleBin.Move(selectedItems, new System.Windows.Interop.WindowInteropHelper(_window).Handle);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("削除に失敗しました:\n" + ex.Message, "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(_window, "ごみ箱への移動を完了できませんでした。\n" + ex.Message,
+                    "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+            finally { ReloadDirectory(); }
         }
 
         // --- Save ---
@@ -518,20 +595,20 @@ namespace PowerShot.Controllers
             settingsWindow.Owner = _window;
 
             var controller = new SettingsWindowController(settingsWindow, _settings, _settingsPath, _fileNameComposer.GetDigits());
-            if (!controller.ShowDialog()) return;
+            if (controller.ShowDialog()) ApplySavedSettings();
+        }
 
-            string projectRoot = Path.GetDirectoryName(_scriptDir);
-            string newRoot = Path.GetFullPath(Path.Combine(projectRoot, _settings.SaveFolder));
-            _rootBoundary = NormalizePath(newRoot);
+        internal void ApplySavedSettings()
+        {
+            ShowSettingsWarning(null);
+            string newRoot = SettingsManager.ResolveSaveFolder(_scriptDir, _settings.SaveFolder);
+            string boundary = NormalizePath(newRoot);
 
-            if (!Directory.Exists(_currentDirectory) ||
-                !(NormalizePath(_currentDirectory) + Path.DirectorySeparatorChar).StartsWith(_rootBoundary + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            // A newly chosen parent folder is an explicit destination, too.
+            if (!boundary.Equals(_rootBoundary, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(_currentDirectory))
             {
-                NavigateToDirectory(newRoot);
-            }
-            else
-            {
-                _fileNameComposer.Refresh();
+                _rootBoundary = boundary;
+                SetCurrentDirectory(newRoot);
             }
         }
 
@@ -609,9 +686,9 @@ namespace PowerShot.Controllers
                 if (!_cropController.CancelDrag()) _window.Close();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Delete)
+            else if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
             {
-                DeleteButton_Click(null, null);
+                ReloadDirectory();
                 e.Handled = true;
             }
             else if ((e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
@@ -638,7 +715,14 @@ namespace PowerShot.Controllers
 
         private void SaveSettings()
         {
-            SettingsManager.Save(_settingsPath, _settings);
+            ShowSettingsWarning(SettingsManager.Save(_settingsPath, _settings));
+        }
+
+        private void ShowSettingsWarning(string error)
+        {
+            var warning = (TextBlock)_window.FindName("SettingsWarning");
+            warning.ToolTip = error;
+            warning.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private static string NormalizePath(string path)

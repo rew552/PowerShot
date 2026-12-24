@@ -22,6 +22,9 @@ graph TD
         MainCtrl --> OverlayCtrl[OverlayController.cs]
         MainCtrl --> NameCtrl[FileNameComposer.cs]
         MainCtrl --> SettingsCtrl[SettingsWindowController.cs]
+        Program --> SettingsCtrl
+        SettingsCtrl --> SettingsMgr
+        MainCtrl --> SettingsMgr
         MainCtrl --> PrevLaunch[PreviewLauncher.cs]
     end
 
@@ -29,8 +32,11 @@ graph TD
         Program --> Native[NativeMethods.cs]
         Watcher --> Native
         MainCtrl --> FM[FileManager.cs]
+        MainCtrl --> Recycle[RecycleBin.cs]
+        Recycle --> Shell[Windows IFileOperation]
         FM --> FNL[FileNamingLogic.cs]
-        MainCtrl --> Icon[IconHelper.cs]
+        ExplItem --> Icon[IconHelper.cs]
+        ExplItem --> Native
         MainCtrl --> Xaml[XamlLoader.cs]
         NameCtrl --> FM
         OverlayCtrl --> Renderer[OverlayRenderer.cs]
@@ -42,6 +48,7 @@ graph TD
         Program --> Session[SessionState.cs]
         Watcher --> Session
         MainCtrl --> ExplItem[ExplorerItem.cs]
+        Recycle --> ExplItem
     end
 
     subgraph Views
@@ -62,36 +69,37 @@ graph TD
 ### 2.2 コア・ロジック
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
-| `Program.cs` | アプリケーションの初期化、ライフサイクル管理 | `ClipboardWatcher`, `SettingsManager`, `SessionState`, `NativeMethods` |
+| `Program.cs` | 起動時の保存先の確認、ライフサイクル管理 | `ClipboardWatcher`, `SettingsManager`, `SettingsWindowController`, `XamlLoader`, `SessionState`, `NativeMethods` |
 | `ClipboardWatcher.cs` | クリップボード更新およびホットキーの監視 | `MainWindowController`, `NativeMethods`, `XamlLoader`, `AppSettings`, `SessionState` |
 
 ### 2.3 UI コントローラー
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
-| `MainWindowController.cs` | メイン画面の挙動、ファイル操作、プレビュー制御 | `CropController`, `OverlayController`, `FileNameComposer`, `SettingsWindowController`, `PreviewLauncher`, `FileManager`, `IconHelper`, `XamlLoader`, `OverlayRenderer`, `ExplorerItem` |
+| `MainWindowController.cs` | メイン画面の挙動、保存先の監視とファイル操作、プレビュー制御 | `CropController`, `OverlayController`, `FileNameComposer`, `SettingsWindowController`, `SettingsManager`, `PreviewLauncher`, `FileManager`, `FileSystemWatcher`, `RecycleBin`, `XamlLoader`, `OverlayRenderer`, `ExplorerItem` |
 | `CropController.cs` | プレビュー画像上のトリミング範囲選択ロジック | - |
 | `OverlayController.cs` | テキスト・システム情報の重畳設定管理 | `OverlayRenderer`, `ComboBoxHelper` |
 | `FileNameComposer.cs` | 保存ファイル名の自動生成・連番管理 | `SequenceManager`, `FileManager` |
-| `SettingsWindowController.cs` | 設定画面のロジック | `AppSettings` |
+| `SettingsWindowController.cs` | 保存先の検証と設定の反映 | `AppSettings`, `SettingsManager` |
 | `PreviewLauncher.cs` | 既存ファイルのプレビュー表示 | `XamlLoader` |
 
 ### 2.4 ユーティリティ & モデル
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
 | `NativeMethods.cs` | Windows API (P/Invoke) の定義 | Win32 API |
-| `FileManager.cs` | 画像の保存 (JPEG/PNG)、フォルダバリデーション | `FileNamingLogic`, `System.Drawing` |
+| `RecycleBin.cs` | 選択項目をごみ箱へ移動。完全削除の要求を実行前に拒否 | `ExplorerItem`, Windows Shell の `IFileOperation` と `IFileOperationProgressSink` |
+| `FileManager.cs` | 画像の保存 (JPEG/PNG)、同名の項目の検出 | `FileNamingLogic`, `System.Drawing` |
 | `FileNamingLogic.cs` | ファイル名の生成規則、禁則文字チェック | - |
 | `OverlayRenderer.cs` | GDI+ を使用した画像へのテキスト描画 | `System.Drawing` |
 | `XamlLoader.cs` | ランタイムでの XAML ファイル読み込み | `PresentationFramework` |
 | `ComboBoxHelper.cs` | ComboBox の Tag ベース選択ヘルパー | - |
-| `SettingsManager.cs` | `settings.json` のロード/保存ロジック | `AppSettings`, `DataContractJsonSerializer` |
+| `SettingsManager.cs` | 保存先のパス解決、書き込みの確認、`settings.json` の読み書き | `AppSettings`, `DataContractJsonSerializer` |
 | `AppSettings.cs` | `settings.json` のデータ構造定義 | `System.Runtime.Serialization` |
 | `SessionState.cs` | 前回のディレクトリ、現在の連番など実行時状態の保持 | - |
-| `ExplorerItem.cs` | エクスプローラーリストのアイテムモデル | - |
+| `ExplorerItem.cs` | 一覧の表示情報と選択時からの変更の照合 | `FileSystemInfo`, `IconHelper`, `NativeMethods` |
 
 ## 3. HTML Viewer (独立ツール)
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
 | `powershot-viewer.bat` | ビューワー起動バッチ | `Viewer.ps1` |
-| `Viewer.ps1` | ビューワー生成エンジンの起動 | `ViewerController.cs` |
-| `ViewerController.cs` | スクリーンショット一覧を HTML として書き出し | `viewer_template.html`, `ViewerModels.cs` |
+| `Viewer.ps1` | ビューワー生成エンジンの起動 | `ViewerController.cs`, `ViewerModels.cs`, `AppSettings.cs`, `SettingsManager.cs` |
+| `ViewerController.cs` | スクリーンショット一覧を HTML として書き出し | `viewer_template.html`, `ViewerModels.cs`, `AppSettings`, `SettingsManager` |

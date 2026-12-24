@@ -4,6 +4,7 @@ using System.Threading;
 using System.Windows;
 
 using PowerShot.Models;
+using PowerShot.Controllers;
 using PowerShot.Utils;
 
 namespace PowerShot.App
@@ -44,20 +45,26 @@ namespace PowerShot.App
             string settingsPath = Path.Combine(scriptPath, "settings.json");
             var settings = SettingsManager.Load(settingsPath);
 
-            string projectRoot = Path.GetDirectoryName(scriptPath);
-            string saveDir = Path.GetFullPath(Path.Combine(projectRoot, settings.SaveFolder));
-
-            PrintWelcomeMessage();
-
-            if (!Directory.Exists(saveDir))
-            {
-                Directory.CreateDirectory(saveDir);
-                Console.WriteLine("  Screenshots フォルダを作成しました。");
-            }
-
             var app = new Application();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
+            try
+            {
+                SettingsManager.PrepareSaveFolder(scriptPath, settings.SaveFolder);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("保存先を開けません。設定で保存先を選び直してください。\n" + ex.Message,
+                    "PowerShot", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Window window = XamlLoader.LoadWindow(scriptPath, "SettingsWindow");
+                if (window == null || !new SettingsWindowController(window, settings, settingsPath, 3).ShowDialog())
+                {
+                    app.Shutdown();
+                    return;
+                }
+            }
+
+            PrintWelcomeMessage();
             var watcher = new ClipboardWatcher(scriptPath, settings, _session);
             watcher.Start();
 

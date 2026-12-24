@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Runtime.Serialization.Json;
 using PowerShot.Models;
@@ -18,22 +17,8 @@ namespace PowerShot.Controllers
                 string srcDir = Path.Combine(projectDir, "src");
                 string settingsPath = Path.Combine(srcDir, "settings.json");
                 
-                string saveFolder = @".\Screenshots";
-                
-                if (File.Exists(settingsPath))
-                {
-                    string content = File.ReadAllText(settingsPath);
-                    var match = Regex.Match(content, @"""SaveFolder""\s*:\s*""([^""]*)""");
-                    if (match.Success)
-                    {
-                        saveFolder = match.Groups[1].Value.Replace(@"\\", @"\");
-                    }
-                }
-                
-                if (!Path.IsPathRooted(saveFolder))
-                {
-                    saveFolder = Path.GetFullPath(Path.Combine(projectDir, saveFolder));
-                }
+                var settings = File.Exists(settingsPath) ? SettingsManager.Load(settingsPath) : AppSettings.Default();
+                string saveFolder = SettingsManager.ResolveSaveFolder(srcDir, settings.SaveFolder);
 
                 if (!Directory.Exists(saveFolder))
                 {
@@ -78,12 +63,20 @@ namespace PowerShot.Controllers
             }
         }
         
+        private static string FileUrl(string path)
+        {
+            // Escape literal percent sequences and fragments before parsing a Unicode file URI.
+            string escaped = path.Replace('\\', '/').Replace("%", "%25").Replace("#", "%23");
+            string prefix = escaped.StartsWith("//", StringComparison.Ordinal) ? "file:" : "file:///";
+            return new Uri(prefix + escaped).AbsoluteUri;
+        }
+
         private static FolderNode ScanDirectory(DirectoryInfo dir)
         {
             FolderNode node = new FolderNode
             {
                 Name = dir.Name,
-                Path = "file:///" + dir.FullName.Replace("\\", "/")
+                Path = FileUrl(dir.FullName)
             };
             
             try
@@ -101,7 +94,7 @@ namespace PowerShot.Controllers
                         node.Files.Add(new FileItem
                         {
                             Name = file.Name,
-                            Path = "file:///" + file.FullName.Replace("\\", "/"),
+                            Path = FileUrl(file.FullName),
                             Date = file.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"),
                             Size = file.Length
                         });

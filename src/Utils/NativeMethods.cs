@@ -1,5 +1,7 @@
 ﻿using System;
+using System.IO;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace PowerShot.Utils
 {
@@ -63,5 +65,65 @@ namespace PowerShot.Utils
         public const uint SHGFI_USEFILEATTRIBUTES = 0x10;
         public const uint FILE_ATTRIBUTE_NORMAL = 0x80;
         public const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
+
+        // FILE_ID_INFO identifies the entry itself even if another file inherits its timestamps.
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct FileIdInfo
+        {
+            public ulong VolumeSerialNumber;
+            public ulong IdLow;
+            public ulong IdHigh;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileBasicInfo
+        {
+            public long CreationTime;
+            public long LastAccessTime;
+            public long LastWriteTime;
+            public long ChangeTime;
+            public uint FileAttributes;
+        }
+
+        internal struct FileIdentity
+        {
+            public FileIdInfo Id;
+            public long ChangeTime;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFile(string name, uint access, FileShare share,
+            IntPtr security, FileMode mode, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int infoClass,
+            out FileIdInfo info, uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int infoClass,
+            out FileBasicInfo info, uint size);
+
+        internal static FileIdentity? ReadFileIdentity(string path)
+        {
+            const int fileBasicInfo = 0;
+            const int fileIdInfo = 18;
+            const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+            const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+            // Request metadata only. Open directories and links without following the last link.
+            using (var handle = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
+                FileMode.Open, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero))
+            {
+                FileIdInfo id;
+                if (handle.IsInvalid || !GetFileInformationByHandleEx(handle, fileIdInfo, out id,
+                    (uint)Marshal.SizeOf(typeof(FileIdInfo))) || (id.IdLow == 0 && id.IdHigh == 0))
+                    return null;
+
+                // Copying over a file can keep its ID, creation time and last write time.
+                FileBasicInfo basic;
+                if (!GetFileInformationByHandleEx(handle, fileBasicInfo, out basic,
+                    (uint)Marshal.SizeOf(typeof(FileBasicInfo)))) return null;
+                return new FileIdentity { Id = id, ChangeTime = basic.ChangeTime };
+            }
+        }
     }
 }

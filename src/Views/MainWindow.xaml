@@ -392,6 +392,9 @@
                     <TextBlock Text="PowerShot 3.3" Foreground="#AAAAAA" FontSize="11" Margin="4,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
+                <TextBlock x:Name="SettingsWarning" Grid.Column="1" Text="設定を保存できませんでした"
+                           Foreground="#F4C374" FontSize="12" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" Visibility="Collapsed"/>
                 <StackPanel Grid.Column="2" Orientation="Horizontal">
                     <Button x:Name="SettingsToolButton" 
                             Width="45" Content="⚙" FontSize="{StaticResource FontSizeLarge}" 
@@ -462,7 +465,7 @@
                         
                         <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
                             <Button x:Name="NewFolderButton" Style="{StaticResource SecondaryButton}" Content="📁作成" ToolTip="新しいフォルダを作成" Padding="22,4" Margin="0,0,8,0"/>
-                            <Button x:Name="DeleteButton" Style="{StaticResource SecondaryButton}" Content="🗑️ 削除" Foreground="#F44747" ToolTip="選択した項目を削除" Padding="22,4" IsEnabled="False"/>
+                            <Button x:Name="DeleteButton" Style="{StaticResource SecondaryButton}" Content="🗑️ ごみ箱へ" Foreground="#F44747" ToolTip="選択した項目をごみ箱に移動 (Delete)" Padding="14,4" IsEnabled="False"/>
                         </StackPanel>
                     </Grid>
         
@@ -475,17 +478,22 @@
                                 DockPanel.Dock="Left"
                                 Margin="0,0,8,0"/>
                         
+                        <Button x:Name="RefreshButton" DockPanel.Dock="Right"
+                                Style="{StaticResource SecondaryButton}" Content="更新" Padding="10,4"
+                                Margin="8,0,0,0" ToolTip="一覧と自動ファイル名を更新 (F5)"/>
+
                         <Border Background="#1E1E1E"
                                 BorderBrush="#3F3F46"
                                 BorderThickness="1"
                                 CornerRadius="2"
                                 Padding="8,4">
                             <TextBlock x:Name="PathDisplay"
+                                       TextTrimming="CharacterEllipsis"
                                        Foreground="#AAAAAA"
                                        FontFamily="Yu Gothic UI, Segoe UI"
                                        FontSize="{StaticResource FontSizeSmall}"
                                        VerticalAlignment="Center"
-                                       Text=".\"/>
+                                       Text="保存先"/>
                         </Border>
                     </DockPanel>
         
@@ -559,6 +567,8 @@
                             </GridView>
                         </ListView.View>
                     </ListView>
+                    <TextBlock x:Name="ExplorerError" Grid.Row="3" Visibility="Collapsed"
+                               TextWrapping="Wrap" Foreground="#F4C374" Margin="10,30,10,8"/>
         
                     <!-- Input Form -->
                     <Border Grid.Row="4"

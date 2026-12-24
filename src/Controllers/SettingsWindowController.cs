@@ -15,6 +15,7 @@ namespace PowerShot.Controllers
         private string _settingsPath;
 
         private TextBox _saveFolderTextBox;
+        private TextBlock _error;
         private Button _browseFolderButton;
 
         private Slider _jpegQualitySlider;
@@ -44,6 +45,7 @@ namespace PowerShot.Controllers
         private void FindControls()
         {
             _saveFolderTextBox = (TextBox)_window.FindName("SaveFolderTextBox");
+            _error = (TextBlock)_window.FindName("SettingsError");
             _browseFolderButton = (Button)_window.FindName("BrowseFolderButton");
 
             _jpegQualitySlider = (Slider)_window.FindName("JpegQualitySlider");
@@ -81,8 +83,8 @@ namespace PowerShot.Controllers
                 {
                     try
                     {
-                        dialog.SelectedPath = Path.GetFullPath(
-                            Path.Combine(Path.GetDirectoryName(_settingsPath), _saveFolderTextBox.Text));
+                        dialog.SelectedPath = SettingsManager.ResolveSaveFolder(
+                            Path.GetDirectoryName(_settingsPath), _saveFolderTextBox.Text.Trim());
                     }
                     catch (Exception ex)
                     {
@@ -99,12 +101,37 @@ namespace PowerShot.Controllers
 
         private void OkButton_Click(object sender, RoutedEventArgs e)
         {
-            _settings.SaveFolder = _saveFolderTextBox.Text;
-            _settings.JpegQuality = (int)_jpegQualitySlider.Value;
+            string folder = _saveFolderTextBox.Text.Trim();
+            try
+            {
+                SettingsManager.PrepareSaveFolder(Path.GetDirectoryName(_settingsPath), folder);
+            }
+            catch (Exception ex)
+            {
+                ShowError("保存先を確認してください。\n" + ex.Message);
+                _saveFolderTextBox.Focus();
+                return;
+            }
 
-            SettingsManager.Save(_settingsPath, _settings);
+            var candidate = _settings.WithSaveOptions(folder, (int)_jpegQualitySlider.Value);
+            string error = SettingsManager.Save(_settingsPath, candidate);
+            if (error != null)
+            {
+                ShowError("設定を保存できませんでした。もう一度お試しください。\n" + error);
+                return;
+            }
+
+            _settings.SaveFolder = candidate.SaveFolder;
+            _settings.JpegQuality = candidate.JpegQuality;
             SettingsChanged = true;
             _window.Close();
+        }
+
+        private void ShowError(string message)
+        {
+            _error.Text = message;
+            _error.Visibility = Visibility.Visible;
+            _error.BringIntoView();
         }
 
         public bool ShowDialog()

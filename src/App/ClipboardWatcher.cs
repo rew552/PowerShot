@@ -32,14 +32,6 @@ namespace PowerShot.App
             _settings = settings;
             _session = session;
             _isWindowOpen = false;
-
-            string projectRoot = Path.GetDirectoryName(_scriptPath);
-            string saveDir = Path.GetFullPath(Path.Combine(projectRoot, _settings.SaveFolder));
-            // Ensure Screenshots directory exists
-            if (!Directory.Exists(saveDir))
-            {
-                Directory.CreateDirectory(saveDir);
-            }
         }
 
         public void Start()

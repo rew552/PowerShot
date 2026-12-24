@@ -19,5 +19,6 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <Compile Include="../../src/**/*.cs" Exclude="../../src/**/obj/**;../../src/**/bin/**" LinkBase="PowerShot" />
     <Content Include="../../src/Views/MainWindow.xaml" Link="Views/MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../src/Views/SettingsWindow.xaml" Link="Views/SettingsWindow.xaml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
