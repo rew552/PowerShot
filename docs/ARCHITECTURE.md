@@ -43,6 +43,8 @@ UI は完全に分離された XAML ファイルによって定義されてい�
 
 - **動的ロード**: `XamlReader.Load` を使用して、実行時に `MainWindow.xaml` を読み込みます。これにより、UI の微調整を C# の再コンパイルなしで行うことが可能です。
 - **STA スレッド**: クリップボード操作や WPF UI の実行には STA (Single Threaded Apartment) が必要であるため、`powershot.bat` 内で `powershell -sta` として起動を強制しています。
+- **保存先の一覧**は `FileSystemWatcher` で表示中のフォルダだけを監視します。最後の変更通知から 200 ミリ秒後に WPF のスレッドで一覧を更新し、フォルダの切り替え時と画面を閉じたときに監視を解除します。
+- **ごみ箱への移動**では、確認後に選択項目の種類、作成日時、更新日時、ファイルサイズを照合します。Windows Shell が完全削除を要求した場合は `IFileOperationProgressSink.PreDeleteItem` で中止します。
 
 ---
 
@@ -59,4 +61,5 @@ UI は完全に分離された XAML ファイルによって定義されてい�
 ## 6. データ永続化
 
 - **AppSettings**: JSON 形式（`DataContractJsonSerializer`）で `src/settings.json` に保存されます。
+- **保存先の確定**は本体の起動時と設定画面で行います。保存先に空の一時ファイルを作成し、ハンドルを閉じると同時に削除して書き込み権限を確認します。設定画面では、`src` 内の一時ファイルから `settings.json` への更新が成功した時点で変更を反映します。
 - **SessionState**: アプリケーション実行中の状態（最後に開いたフォルダ、連番の現在値など）は、メモリ上で保持され、必要に応じて UI 間で共有されます。
