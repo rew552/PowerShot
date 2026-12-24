@@ -125,6 +125,38 @@ namespace PowerShot.Tests
             });
         }
 
+        [Theory]
+        [InlineData(true, "手順_005.png")]
+        [InlineData(false, "手順_001.png")]
+        public void FirstSaveAfterChangingSettingsUsesTheNewFolderAndSequence(bool parent, string expected)
+        {
+            _session.LastPrefix = "手順";
+            string previous = _settings.SaveFolder;
+            string target = parent ? _root.FullName : Path.Combine(_root.FullName, "新しい保存先");
+            string settingsPath = Path.Combine(_root.FullName, "settings.json");
+            if (parent) File.WriteAllText(Path.Combine(target, "手順_004.png"), "existing");
+
+            WithEditor((window, editor) =>
+            {
+                var dialog = XamlLoader.LoadWindow(AppContext.BaseDirectory, "SettingsWindow");
+                var controller = new SettingsWindowController(dialog, _settings, settingsPath, 3);
+                ((TextBox)dialog.FindName("SaveFolderTextBox")).Text = target;
+                ((Button)dialog.FindName("OkButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.True(controller.SettingsChanged);
+                editor.ApplySavedSettings();
+
+                Assert.Equal(target, ((TextBlock)window.FindName("PathDisplay")).ToolTip);
+                Assert.Equal(expected, ((TextBlock)window.FindName("FileNamePreview")).Text);
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.Equal(target, SettingsManager.Load(settingsPath).SaveFolder);
+                Assert.Equal(target, _session.LastDirectory);
+                Assert.Empty(Directory.GetFiles(previous));
+                using var saved = new Bitmap(Path.Combine(target, expected));
+                Assert.Equal(480, saved.Width);
+            });
+        }
+
         [Fact]
         public void FailedPreferenceAutosaveIsVisibleUntilTheNextSuccessfulWrite()
         {

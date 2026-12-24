@@ -589,8 +589,11 @@ namespace PowerShot.Controllers
             settingsWindow.Owner = _window;
 
             var controller = new SettingsWindowController(settingsWindow, _settings, _settingsPath, _fileNameComposer.GetDigits());
-            if (!controller.ShowDialog()) return;
+            if (controller.ShowDialog()) ApplySavedSettings();
+        }
 
+        internal void ApplySavedSettings()
+        {
             ShowSettingsWarning(null);
             string newRoot = SettingsManager.ResolveSaveFolder(_scriptDir, _settings.SaveFolder);
             string boundary = NormalizePath(newRoot);
