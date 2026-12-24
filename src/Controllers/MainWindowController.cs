@@ -61,6 +61,7 @@ namespace PowerShot.Controllers
         // Output
         private Button _saveButton;
         private Button _copyButton;
+        private object _copyLabel;
         private readonly Action<IDataObject> _writeClipboard;
         private readonly DispatcherTimer _copyFeedback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
 
@@ -151,12 +152,8 @@ namespace PowerShot.Controllers
             _saveButton.Click += SaveButton_Click;
             _copyButton.IsEnabled = _capturedBitmap != null;
             _copyButton.Click += (s, e) => CopyEditedImage();
-            var copyLabel = _copyButton.Content;
-            _copyFeedback.Tick += (s, e) =>
-            {
-                _copyFeedback.Stop();
-                _copyButton.Content = copyLabel;
-            };
+            _copyLabel = _copyButton.Content;
+            _copyFeedback.Tick += (s, e) => ClearCopyFeedback();
 
             _window.PreviewKeyDown += Window_PreviewKeyDown;
             _window.KeyDown += Window_KeyDown;
@@ -193,7 +190,8 @@ namespace PowerShot.Controllers
                 _capturedBitmap, _settings, SchedulePreview);
             _cropController.Initialize();
             Annotations = new AnnotationController(_window,
-                _capturedBitmap == null ? System.Drawing.Size.Empty : _capturedBitmap.Size, RedrawPreview);
+                _capturedBitmap == null ? System.Drawing.Size.Empty : _capturedBitmap.Size,
+                () => { ClearCopyFeedback(); RedrawPreview(); });
 
             CheckBox cropEnableBox = (CheckBox)_window.FindName("CropEnableCheckBox");
             Button resetCropButton = (Button)_window.FindName("ResetCropButton");
@@ -537,6 +535,14 @@ namespace PowerShot.Controllers
 
         // --- Image output ---
 
+        // A successful copy describes the old pixels once the user edits the image again.
+        private void ClearCopyFeedback()
+        {
+            if (!_copyFeedback.IsEnabled) return;
+            _copyFeedback.Stop();
+            _copyButton.Content = _copyLabel;
+        }
+
         private void CopyEditedImage()
         {
             if (_capturedBitmap == null) return;
@@ -680,6 +686,7 @@ namespace PowerShot.Controllers
 
         private void OnCropEnabledToggled(bool enabled)
         {
+            ClearCopyFeedback();
             if (enabled) Annotations.Deactivate();
             _settings.CropEnabled = enabled;
             _cropController.SetActive(enabled);
@@ -718,6 +725,7 @@ namespace PowerShot.Controllers
         // Apply edits in memory immediately, but batch disk writes and bitmap rendering.
         private void SchedulePreview()
         {
+            ClearCopyFeedback();
             if (_previewRedrawTimer == null)
             {
                 _previewRedrawTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };

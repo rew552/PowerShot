@@ -57,8 +57,13 @@ namespace PowerShot.Models
                 (int)Math.Floor(Math.Min(start.X, end.X)), (int)Math.Floor(Math.Min(start.Y, end.Y)),
                 (int)Math.Ceiling(Math.Max(start.X, end.X)), (int)Math.Ceiling(Math.Max(start.Y, end.Y)));
             var item = new Annotation(tool) { Bounds = bounds };
-            if (tool == AnnotationTool.Frame && bounds.Width > 2 * stroke && bounds.Height > 2 * stroke)
-                item.Interior = Rectangle.Inflate(bounds, -stroke, -stroke);
+            if (tool == AnnotationTool.Frame)
+            {
+                // Even on a large monitor a small target should remain visible inside the frame.
+                int shorterSide = Math.Min(bounds.Width, bounds.Height);
+                int inset = Math.Min(stroke, Math.Max(1, shorterSide / 4));
+                if (shorterSide > 2 * inset) item.Interior = Rectangle.Inflate(bounds, -inset, -inset);
+            }
             return item;
         }
 

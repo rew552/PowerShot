@@ -72,6 +72,110 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void AnnotationSurfaceMatchesTheImageAndLeavesTheButtonsVisibleWhenResized()
+        {
+            _settings.CropEnabled = true;
+            WithEditor((window, _) =>
+            {
+                SelectTool(window, "FrameTool");
+                var content = (FrameworkElement)window.Content;
+                Rect Bounds(string name)
+                {
+                    var control = (FrameworkElement)window.FindName(name);
+                    return control.TransformToAncestor(content).TransformBounds(new Rect(control.RenderSize));
+                }
+                foreach (var size in new[] { new Size(window.MinWidth, window.MinHeight), new Size(1100, 650) })
+                {
+                    content.Measure(size);
+                    content.Arrange(new Rect(size));
+                    content.UpdateLayout();
+                    Rect image = Bounds("PreviewImage");
+                    Assert.True(image.Width > 0 && image.Height > 0);
+                    Assert.Equal(image, Bounds("AnnotationCanvas"));
+                    Assert.Equal(image, Bounds("CropCanvas"));
+                    Rect toolbar = Bounds("AnnotationToolbar");
+                    Assert.True(toolbar.Bottom <= image.Top && toolbar.Right <= Bounds("EditorTabs").Left);
+                    double left = toolbar.Left;
+                    foreach (var name in new[] { "RedactTool", "FrameTool", "ArrowTool", "NumberTool", "UndoAnnotationButton" })
+                    {
+                        Rect area = Bounds(name);
+                        Assert.True(area.Width > 0 && area.Height > 0 && area.Left >= left && toolbar.Contains(area));
+                        left = area.Right;
+                    }
+                }
+            }, 1440, 2560);
+        }
+
+        [Theory]
+        [InlineData("png")]
+        [InlineData("jpg")]
+        public void RedactedFilesDoNotDependOnTheHiddenPixels(string format)
+        {
+            _session.LastFormat = format;
+            byte[] SaveOver(Color secret, string prefix)
+            {
+                WithEditor((window, editor) =>
+                {
+                    Assert.False(((Button)window.FindName("UndoAnnotationButton")).IsEnabled);
+                    Assert.Equal("1", ((TextBlock)window.FindName("NextAnnotationNumber")).Text);
+                    Assert.Equal(secret.ToArgb(), At(Preview(window), 51, 52).ToArgb());
+                    ((TextBox)window.FindName("PrefixTextBox")).Text = prefix;
+                    SelectTool(window, "NumberTool");
+                    editor.Annotations.BeginDrag(new Point(160, 65));
+                    SelectTool(window, "RedactTool");
+                    editor.Annotations.BeginDrag(new Point(17, 19));
+                    editor.Annotations.DragTo(new Point(104, 85));
+                    Save(window);
+                    Assert.True(editor.Saved);
+                }, 200, 100, image =>
+                {
+                    using var graphics = System.Drawing.Graphics.FromImage(image);
+                    using var brush = new System.Drawing.SolidBrush(secret);
+                    graphics.FillRectangle(brush, 17, 19, 87, 66);
+                });
+                string name = Output(prefix + "_001." + format);
+                using var saved = new System.Drawing.Bitmap(name);
+                var center = saved.GetPixel(51, 52);
+                Assert.True(center.A == 255 && center.R < 3 && center.G < 3 && center.B < 3);
+                return File.ReadAllBytes(name);
+            }
+
+            Assert.Equal(SaveOver(Color.Red, "first"), SaveOver(Color.Lime, "second"));
+        }
+
+        [Fact]
+        public void AnnotationEditsSurviveCropResetAndNeverChangeTheNextCapture()
+        {
+            WithEditor((window, editor) =>
+            {
+                SelectTool(window, "RedactTool");
+                Draw(editor, 1, 8, 60, 50);
+                ((CheckBox)window.FindName("CropEnableCheckBox")).IsChecked = true;
+                var surface = (Canvas)window.FindName("AnnotationCanvas");
+                Assert.Equal(Visibility.Collapsed, surface.Visibility);
+                ((TextBox)window.FindName("CropXTextBox")).Text = "100";
+                SelectTool(window, "NumberTool");
+                for (int i = 0; i < 10; i++)
+                    editor.Annotations.BeginDrag(new Point(120 + i * 35, 30));
+                ((Button)window.FindName("ResetCropButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(Visibility.Collapsed, surface.Visibility);
+                AssertCrop(window, 0, 0, 480, 240);
+                Assert.Equal(Color.Black.ToArgb(), At(Preview(window), 10, 10).ToArgb());
+                Assert.Equal("11", ((TextBlock)window.FindName("NextAnnotationNumber")).Text);
+                var first = Pixels(new CroppedBitmap(Preview(window), new Int32Rect(107, 17, 27, 27)));
+                var tenth = Pixels(new CroppedBitmap(Preview(window), new Int32Rect(422, 17, 27, 27)));
+                Assert.False(first.SequenceEqual(tenth));
+                AssertRed(At(Preview(window), 435, 20));
+            });
+            WithEditor((window, _) =>
+            {
+                Assert.Equal("1", ((TextBlock)window.FindName("NextAnnotationNumber")).Text);
+                Assert.False(((Button)window.FindName("UndoAnnotationButton")).IsEnabled);
+                Assert.True(Pixels(Preview(window)).All(value => value == 255));
+            });
+        }
+
+        [Fact]
         public void RedactionsCoverEveryTouchedPixelEvenUnderLaterTextAndShapes()
         {
             _settings.OverlayEnabled = true;
@@ -149,6 +253,47 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void AnnotationFramesLeaveSmallTargetsVisibleOnWideCaptures()
+        {
+            WithEditor((window, editor) =>
+            {
+                SelectTool(window, "FrameTool");
+                Draw(editor, 960, 40, 1200, 60);
+                Draw(editor, 15, 90, 12, 10);
+                AssertRed(At(Preview(window), 1050, 40));
+                Assert.Equal(Color.White.ToArgb(), At(Preview(window), 1050, 50).ToArgb());
+                AssertRed(At(Preview(window), 12, 50));
+                Assert.Equal(Color.White.ToArgb(), At(Preview(window), 13, 50).ToArgb());
+            }, 3840, 100);
+        }
+
+        [Fact]
+        public void AnnotationCropThroughFrameArrowAndBadgeMatchesTheSamePreviewPixels()
+        {
+            _settings.CropEnabled = true;
+            _settings.CropX = 83;
+            _settings.CropY = 41;
+            _settings.CropWidth = 241;
+            _settings.CropHeight = 146;
+            BitmapSource copy = null;
+            WithEditor((window, editor) =>
+            {
+                SelectTool(window, "FrameTool");
+                Draw(editor, 40, 22, 118, 104);
+                SelectTool(window, "ArrowTool");
+                Draw(editor, 163.3, 20.6, 163.3, 163.1);
+                Draw(editor, 125.8, 224.6, 350.7, 60.5);
+                SelectTool(window, "NumberTool");
+                editor.Annotations.BeginDrag(new Point(321, 185));
+                Copy(window);
+                AssertRed(At(copy, 80, 2));
+                AssertRed(At(copy, 33, 41));
+                var cropped = new CroppedBitmap(Preview(window), new Int32Rect(83, 41, 241, 146));
+                Assert.Equal(Pixels(cropped), Pixels(copy));
+            }, writeClipboard: data => copy = (BitmapSource)data.GetData(DataFormats.Bitmap));
+        }
+
+        [Fact]
         public void UndoRestoresPreviousPixelsAndReusesOnlyUndoneNumbers()
         {
             WithEditor((window, editor) =>
@@ -186,6 +331,36 @@ namespace PowerShot.Tests
                 Assert.Equal("1", label.Text);
                 Assert.False(undo.IsEnabled);
                 Assert.Equal(original, Pixels(Preview(window)));
+            });
+        }
+
+        [Fact]
+        public void RedactionAndUndoClearOldCopyFeedbackWithoutChangingTheClipboard()
+        {
+            int writes = 0;
+            BitmapSource copied = null;
+            WithEditor((window, editor) =>
+            {
+                var button = (Button)window.FindName("CopyButton");
+                object label = button.Content;
+                Copy(window);
+                Assert.NotEqual(label, button.Content);
+                SelectTool(window, "RedactTool");
+                Draw(editor, 0, 0, 80, 40);
+                Assert.Equal(label, button.Content);
+                Assert.Equal(1, writes);
+                Assert.Equal(Color.White.ToArgb(), At(copied, 10, 10).ToArgb());
+                Copy(window);
+                Assert.NotEqual(label, button.Content);
+                editor.Annotations.Undo();
+                Assert.Equal(label, button.Content);
+                Assert.Equal(2, writes);
+                Assert.Equal(Color.Black.ToArgb(), At(copied, 10, 10).ToArgb());
+                Assert.Equal(Color.White.ToArgb(), At(Preview(window), 10, 10).ToArgb());
+            }, writeClipboard: data =>
+            {
+                writes++;
+                copied = (BitmapSource)data.GetData(DataFormats.Bitmap);
             });
         }
 
