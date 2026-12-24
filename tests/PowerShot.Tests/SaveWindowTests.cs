@@ -227,6 +227,26 @@ namespace PowerShot.Tests
             });
         }
 
+        [Fact]
+        public void ReplacementAtTheSelectedPathIsNotSelectedForRemoval()
+        {
+            string path = Output("変更.png");
+            File.WriteAllText(path, "original");
+            DateTime timestamp = File.GetLastWriteTimeUtc(path);
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                list.SelectedIndex = 0;
+                var button = (Button)window.FindName("DeleteButton");
+                Assert.True(button.IsEnabled);
+                File.WriteAllText(path, "replacement with a different length");
+                File.SetLastWriteTimeUtc(path, timestamp);
+                RefreshList(window);
+                Assert.Empty(list.SelectedItems);
+                Assert.False(button.IsEnabled);
+            });
+        }
+
         private static void AssertCrop(Window window, int x, int y, int width, int height)
         {
             var rect = (System.Windows.Shapes.Rectangle)window.FindName("CropSelectionRect");

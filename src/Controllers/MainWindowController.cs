@@ -128,6 +128,7 @@ namespace PowerShot.Controllers
             _folderTimer.Tick += (s, e) => RefreshExplorer();
             _window.Closed += (s, e) => StopWatchingDirectory();
             _explorerListView.MouseDoubleClick += ExplorerListView_MouseDoubleClick;
+            _explorerListView.KeyDown += ExplorerListView_KeyDown;
             _explorerListView.SelectionChanged += ExplorerListView_SelectionChanged;
             _explorerListView.PreviewMouseLeftButtonUp += ExplorerListView_PreviewMouseLeftButtonUp;
 
@@ -250,17 +251,6 @@ namespace PowerShot.Controllers
             _backButton.IsEnabled = relative.Length > 0;
         }
 
-        private ExplorerItem CreateExplorerItem(FileSystemInfo fsi, bool isDirectory)
-        {
-            return new ExplorerItem
-            {
-                Name = fsi.Name,
-                FullPath = fsi.FullName,
-                IsDirectory = isDirectory,
-                LastModified = fsi.LastWriteTime
-            };
-        }
-
         private void WatchDirectory()
         {
             StopWatchingDirectory();
@@ -318,11 +308,11 @@ namespace PowerShot.Controllers
 
                 items.AddRange(dirInfo.EnumerateDirectories()
                     .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
-                    .Select(d => CreateExplorerItem(d, true)));
+                    .Select(ExplorerItem.FromFileSystemInfo));
 
                 items.AddRange(dirInfo.EnumerateFiles()
                     .OrderBy(f => f.Name)
-                    .Select(f => CreateExplorerItem(f, false)));
+                    .Select(ExplorerItem.FromFileSystemInfo));
 
                 var selected = _explorerListView.SelectedItems.Cast<ExplorerItem>()
                     .ToDictionary(item => item.FullPath);
@@ -333,8 +323,7 @@ namespace PowerShot.Controllers
                     foreach (var item in items)
                     {
                         ExplorerItem previous;
-                        if (selected.TryGetValue(item.FullPath, out previous) &&
-                            item.IsDirectory == previous.IsDirectory && item.LastModified == previous.LastModified)
+                        if (selected.TryGetValue(item.FullPath, out previous) && item.Matches(previous))
                             _explorerListView.SelectedItems.Add(item);
                     }
                 }
@@ -476,31 +465,44 @@ namespace PowerShot.Controllers
             }
         }
 
+        private void ExplorerListView_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None ||
+                !_explorerListView.IsKeyboardFocusWithin) return;
+
+            e.Handled = true;
+            if (!e.IsRepeat) DeleteButton_Click(sender, e);
+        }
+
         private void DeleteButton_Click(object sender, RoutedEventArgs e)
         {
             var selectedItems = _explorerListView.SelectedItems.Cast<ExplorerItem>().ToList();
             if (selectedItems.Count == 0) return;
 
-            string msg = selectedItems.Count == 1
-                ? string.Format("「{0}」を完全に削除してもよろしいですか？\nこの操作は元に戻せません。", selectedItems[0].Name)
-                : string.Format("選択された {0} 個の項目を完全に削除してもよろしいですか？\nこの操作は元に戻せません。", selectedItems.Count);
+            const int displayLimit = 5;
+            string msg = string.Format("選択した {0} 件をごみ箱に移動しますか？\n\n", selectedItems.Count) +
+                string.Join("\n", selectedItems.Take(displayLimit).Select(item =>
+                    (item.IsDirectory ? "[フォルダ] " : "") + item.Name));
+            if (selectedItems.Count > displayLimit) msg += "\nほか " + (selectedItems.Count - displayLimit) + " 件";
+            if (selectedItems.Any(item => item.IsDirectory)) msg += "\n\nフォルダ内の項目もすべて移動します。";
 
-            var result = MessageBox.Show(msg, "PowerShot - 削除の確認", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            var result = MessageBox.Show(_window, msg, "PowerShot - ごみ箱への移動",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
             if (result != MessageBoxResult.Yes) return;
 
             try
             {
-                foreach (var item in selectedItems)
-                {
-                    if (item.IsDirectory) Directory.Delete(item.FullPath, true);
-                    else File.Delete(item.FullPath);
-                }
-                RefreshExplorer();
+                if (selectedItems.Any(item => !item.IsCurrent()))
+                    throw new IOException("対象が変更されたため移動を中止しました。もう一度選択してください。");
+
+                RecycleBin.Move(selectedItems, new System.Windows.Interop.WindowInteropHelper(_window).Handle);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("削除に失敗しました:\n" + ex.Message, "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(_window, "ごみ箱への移動を完了できませんでした。\n" + ex.Message,
+                    "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+            finally { ReloadDirectory(); }
         }
 
         // --- Save ---
@@ -679,11 +681,6 @@ namespace PowerShot.Controllers
             else if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
             {
                 ReloadDirectory();
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Delete)
-            {
-                DeleteButton_Click(null, null);
                 e.Handled = true;
             }
             else if ((e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)

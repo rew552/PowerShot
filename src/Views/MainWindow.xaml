@@ -465,7 +465,7 @@
                         
                         <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
                             <Button x:Name="NewFolderButton" Style="{StaticResource SecondaryButton}" Content="📁作成" ToolTip="新しいフォルダを作成" Padding="22,4" Margin="0,0,8,0"/>
-                            <Button x:Name="DeleteButton" Style="{StaticResource SecondaryButton}" Content="🗑️ 削除" Foreground="#F44747" ToolTip="選択した項目を削除" Padding="22,4" IsEnabled="False"/>
+                            <Button x:Name="DeleteButton" Style="{StaticResource SecondaryButton}" Content="🗑️ ごみ箱へ" Foreground="#F44747" ToolTip="選択した項目をごみ箱に移動 (Delete)" Padding="14,4" IsEnabled="False"/>
                         </StackPanel>
                     </Grid>
         
