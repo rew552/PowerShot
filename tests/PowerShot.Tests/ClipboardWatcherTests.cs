@@ -28,6 +28,53 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void PausingDoesNotReadImagesAndResumingSkipsEvenALateNotification()
+        {
+            WpfTest.Run(() =>
+            {
+                uint sequence = 111;
+                using var watcher = new ClipboardWatcher(Path.Combine(_root.FullName, "src"),
+                    AppSettings.Default(), new SessionState(), () => sequence);
+                var data = Image();
+                Assert.False(watcher.IsPaused);
+                Assert.NotNull(watcher.ReadNewImage(sequence, () => data));
+
+                watcher.SetPaused(true);
+                Assert.True(watcher.IsPaused);
+                Assert.Null(watcher.ReadNewImage(++sequence, () => throw new Exception("Read while paused")));
+                Assert.Null(watcher.ReadNewImage(0, () => throw new Exception("Read without a sequence")));
+                sequence++; // The listener was detached for this copy.
+                watcher.SetPaused(false);
+                Assert.False(watcher.IsPaused);
+                Assert.Null(watcher.ReadNewImage(sequence, () => throw new Exception("Read stale image")));
+                Assert.NotNull(watcher.ReadNewImage(++sequence, () => data));
+                Assert.Null(watcher.ReadNewImage(sequence, () => throw new Exception("Duplicate read")));
+            });
+        }
+
+        [Fact]
+        public void RepeatedResumeDoesNotDiscardANewCopyAndPauseIsNotASavedSetting()
+        {
+            WpfTest.Run(() =>
+            {
+                uint sequence = 200;
+                var settings = AppSettings.Default();
+                var session = new SessionState();
+                using var watcher = new ClipboardWatcher(_root.FullName, settings, session, () => sequence);
+                watcher.SetPaused(true);
+                watcher.SetPaused(true);
+                watcher.SetPaused(false);
+                sequence++;
+                watcher.SetPaused(false);
+                Assert.NotNull(watcher.ReadNewImage(sequence, () => Image()));
+                watcher.SetPaused(true);
+                using var next = new ClipboardWatcher(_root.FullName, settings, session);
+                Assert.False(next.IsPaused);
+                Assert.NotNull(next.ReadNewImage(sequence, () => Image()));
+            });
+        }
+
+        [Fact]
         public void DuplicateNotificationSkipsReadButCopyingIdenticalPixelsAgainIsAllowed()
         {
             WpfTest.Run(() =>
