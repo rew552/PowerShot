@@ -8,6 +8,16 @@ Describe "PowerShot.ps1" {
         $content | Should Match "Add-Type"
         $content | Should Match "Windows.Forms"
     }
+
+    It "Starts the resident app without keeping a console open or waiting for hidden input" {
+        $launcher = Get-Content -LiteralPath "$PSScriptRoot\..\powershot.bat" -Raw
+        $launcher | Should Match '(?im)^\s*start\s+""\s+.*powershell\.exe'
+        $launcher | Should Match '-WindowStyle\s+Hidden'
+        $launcher | Should Match '-STA\b'
+        $launcher | Should Match '-File\s+"%~dp0src\\PowerShot\.ps1"'
+        $script = Get-Content -LiteralPath "$PSScriptRoot\..\src\PowerShot.ps1" -Raw
+        $script | Should Not Match '\bRead-Host\b'
+    }
 }
 
 Describe "Viewer.ps1" {
