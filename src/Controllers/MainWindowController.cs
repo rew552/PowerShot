@@ -45,6 +45,9 @@ namespace PowerShot.Controllers
 
         // Explorer
         private ListView _explorerListView;
+        private FileSystemWatcher _folderWatcher;
+        private readonly DispatcherTimer _folderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        private bool _restoringSelection;
         private Button _backButton;
         private TextBlock _pathDisplay;
         private Button _newFolderButton;
@@ -121,6 +124,9 @@ namespace PowerShot.Controllers
                 _settingsToolButton.Click += SettingsToolButton_Click;
 
             _backButton.Click += BackButton_Click;
+            ((Button)_window.FindName("RefreshButton")).Click += (s, e) => ReloadDirectory();
+            _folderTimer.Tick += (s, e) => RefreshExplorer();
+            _window.Closed += (s, e) => StopWatchingDirectory();
             _explorerListView.MouseDoubleClick += ExplorerListView_MouseDoubleClick;
             _explorerListView.SelectionChanged += ExplorerListView_SelectionChanged;
             _explorerListView.PreviewMouseLeftButtonUp += ExplorerListView_PreviewMouseLeftButtonUp;
@@ -203,7 +209,11 @@ namespace PowerShot.Controllers
             if (_capturedBitmap != null) RedrawPreview();
 
             UpdatePathDisplay();
-            if (Directory.Exists(_currentDirectory)) RefreshExplorer();
+            if (Directory.Exists(_currentDirectory))
+            {
+                WatchDirectory();
+                RefreshExplorer();
+            }
 
             // Initial focus on prefix entry
             ((TextBox)_window.FindName("PrefixTextBox")).Focus();
@@ -225,6 +235,7 @@ namespace PowerShot.Controllers
             _currentDirectory = path;
             _session.LastDirectory = path;
             UpdatePathDisplay();
+            WatchDirectory();
             RefreshExplorer();
             _fileNameComposer.Refresh();
         }
@@ -250,8 +261,56 @@ namespace PowerShot.Controllers
             };
         }
 
-        private void RefreshExplorer()
+        private void WatchDirectory()
         {
+            StopWatchingDirectory();
+            try
+            {
+                _folderWatcher = new FileSystemWatcher(_currentDirectory);
+                _folderWatcher.Created += OnDirectoryChanged;
+                _folderWatcher.Deleted += OnDirectoryChanged;
+                _folderWatcher.Renamed += OnDirectoryChanged;
+                _folderWatcher.Changed += OnDirectoryChanged;
+                _folderWatcher.Error += OnDirectoryChanged;
+                _folderWatcher.EnableRaisingEvents = true;
+            }
+            catch (Exception ex)
+            {
+                StopWatchingDirectory();
+                Console.WriteLine("  [Warn] 一覧を自動更新できません: " + ex.Message);
+            }
+        }
+
+        private void StopWatchingDirectory()
+        {
+            _folderTimer.Stop();
+            var watcher = _folderWatcher;
+            _folderWatcher = null;
+            if (watcher != null) watcher.Dispose();
+        }
+
+        private void OnDirectoryChanged(object sender, EventArgs e)
+        {
+            _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (sender != _folderWatcher) return; // The window closed or moved to another folder.
+                if (e is ErrorEventArgs) StopWatchingDirectory();
+                _folderTimer.Stop();
+                _folderTimer.Start();
+            }));
+        }
+
+        // Only an explicit refresh may change the name the user is about to save.
+        private void ReloadDirectory()
+        {
+            if (_folderWatcher == null) WatchDirectory();
+            if (RefreshExplorer()) _fileNameComposer.RefreshIfAutomatic();
+        }
+
+        private bool RefreshExplorer()
+        {
+            _folderTimer.Stop();
+            var error = (TextBlock)_window.FindName("ExplorerError");
             var items = new List<ExplorerItem>();
             try
             {
@@ -265,7 +324,22 @@ namespace PowerShot.Controllers
                     .OrderBy(f => f.Name)
                     .Select(f => CreateExplorerItem(f, false)));
 
-                _explorerListView.ItemsSource = items;
+                var selected = _explorerListView.SelectedItems.Cast<ExplorerItem>()
+                    .ToDictionary(item => item.FullPath);
+                _restoringSelection = true;
+                try
+                {
+                    _explorerListView.ItemsSource = items;
+                    foreach (var item in items)
+                    {
+                        ExplorerItem previous;
+                        if (selected.TryGetValue(item.FullPath, out previous) &&
+                            item.IsDirectory == previous.IsDirectory && item.LastModified == previous.LastModified)
+                            _explorerListView.SelectedItems.Add(item);
+                    }
+                }
+                finally { _restoringSelection = false; }
+                error.Visibility = Visibility.Collapsed;
 
                 // Auto-resize first column to content
                 GridView gv = _explorerListView.View as GridView;
@@ -284,12 +358,15 @@ namespace PowerShot.Controllers
                         }
                     }), System.Windows.Threading.DispatcherPriority.Loaded);
                 }
+                return true;
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    string.Format("フォルダの読み込みに失敗しました:\n{0}", ex.Message),
-                    "PowerShot", MessageBoxButton.OK, MessageBoxImage.Warning);
+                _explorerListView.ItemsSource = null;
+                error.Text = "一覧を読み込めません。\n保存先を確認して F5 で再試行してください。";
+                error.ToolTip = ex.Message;
+                error.Visibility = Visibility.Visible;
+                return false;
             }
         }
 
@@ -329,7 +406,7 @@ namespace PowerShot.Controllers
             int count = _explorerListView.SelectedItems.Count;
             if (_deleteButton != null) _deleteButton.IsEnabled = count > 0;
 
-            if (count != 1) return;
+            if (_restoringSelection || count != 1) return;
             var item = _explorerListView.SelectedItem as ExplorerItem;
             if (item == null || item.IsDirectory) return;
 
@@ -597,6 +674,11 @@ namespace PowerShot.Controllers
             if (e.Key == Key.Escape)
             {
                 if (!_cropController.CancelDrag()) _window.Close();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                ReloadDirectory();
                 e.Handled = true;
             }
             else if (e.Key == Key.Delete)

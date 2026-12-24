@@ -34,6 +34,27 @@ namespace PowerShot.Tests
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
 
+        private static void RefreshList(Window window)
+        {
+            var button = Assert.IsType<Button>(window.FindName("RefreshButton"));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        private static void WaitFor(Func<bool> ready)
+        {
+            var frame = new DispatcherFrame();
+            var timeout = DateTime.UtcNow.AddSeconds(4);
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
+            timer.Tick += (_, _) =>
+            {
+                if (ready() || DateTime.UtcNow >= timeout) frame.Continue = false;
+            };
+            timer.Start();
+            try { Dispatcher.PushFrame(frame); }
+            finally { timer.Stop(); }
+            Assert.True(ready());
+        }
+
         private void WithEditor(Action<Window, MainWindowController> check, int width = 480, int height = 240,
             Action<Bitmap> prepare = null)
         {
@@ -120,6 +141,89 @@ namespace PowerShot.Tests
                 Assert.False(SettingsManager.Load(path).CropEnabled);
                 crop.IsChecked = false;
                 Assert.Equal(Visibility.Collapsed, warning.Visibility);
+            });
+        }
+
+        [Theory]
+        [InlineData(false, "記録_004.png")]
+        [InlineData(true, "記録_007.png")]
+        public void ExplicitRefreshRecalculatesOnlyAutomaticNumbers(bool manual, string expected)
+        {
+            _session.LastPrefix = "記録";
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                var number = (TextBox)window.FindName("SequenceTextBox");
+                var preview = (TextBlock)window.FindName("FileNamePreview");
+                Assert.Equal("001", number.Text);
+                if (manual) number.Text = "007";
+                File.WriteAllText(Output("記録_003.png"), "other");
+                RefreshList(window);
+                Assert.Single(list.Items);
+                Assert.Equal(expected, preview.Text);
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.True(File.Exists(Output(expected)));
+                Assert.Equal("other", File.ReadAllText(Output("記録_003.png")));
+            });
+        }
+
+        [Fact]
+        public void ExplicitRefreshRechecksTimestampCandidatesAgainstDirectoriesToo()
+        {
+            WithEditor((window, editor) =>
+            {
+                var preview = (TextBlock)window.FindName("FileNamePreview");
+                Directory.CreateDirectory(Output(preview.Text));
+                RefreshList(window);
+                Assert.Equal("SS_20261220_101112_02.png", preview.Text);
+            });
+        }
+
+        [Fact]
+        public void ExternalChangesRefreshListWithoutSilentlyChangingThePreview()
+        {
+            _session.LastPrefix = "記録";
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                var preview = (TextBlock)window.FindName("FileNamePreview");
+                string first = preview.Text;
+                File.WriteAllText(Output(first), "external");
+                WaitFor(() => list.Items.Count == 1);
+                Assert.Equal(first, preview.Text);
+                Save(window);
+                Assert.False(editor.Saved);
+                Assert.Equal("external", File.ReadAllText(Output(first)));
+                Assert.Equal("記録_002.png", preview.Text);
+
+                File.Move(Output(first), Output("renamed.png"));
+                WaitFor(() => list.Items.OfType<ExplorerItem>().Any(i => i.Name == "renamed.png"));
+                File.Delete(Output("renamed.png"));
+                WaitFor(() => list.Items.Count == 0);
+                Assert.Equal("記録_002.png", preview.Text);
+            });
+        }
+
+        [Fact]
+        public void RefreshKeepsUnchangedSelectionWithoutReapplyingTheSelectedName()
+        {
+            File.WriteAllText(Output("選択_002.jpg"), "sample");
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                list.SelectedIndex = 0;
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "手入力";
+                ((TextBox)window.FindName("SequenceTextBox")).Text = "017";
+                File.WriteAllText(Output("追加.png"), "external");
+                WaitFor(() => list.Items.Count == 2);
+                RefreshList(window);
+                Assert.Equal("選択_002.jpg", ((ExplorerItem)list.SelectedItem).Name);
+                Assert.Equal("手入力_017.png", ((TextBlock)window.FindName("FileNamePreview")).Text);
+                File.Delete(Output("選択_002.jpg"));
+                RefreshList(window);
+                Assert.Empty(list.SelectedItems);
+                Assert.False(((Button)window.FindName("DeleteButton")).IsEnabled);
             });
         }
 
@@ -404,17 +508,7 @@ namespace PowerShot.Tests
                 text.Text = "final";
                 Assert.Same(original, preview.Source);
 
-                var frame = new DispatcherFrame();
-                var timeout = DateTime.UtcNow.AddSeconds(3);
-                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
-                timer.Tick += (_, _) =>
-                {
-                    if (preview.Source != original || DateTime.UtcNow >= timeout) frame.Continue = false;
-                };
-                timer.Start();
-                try { Dispatcher.PushFrame(frame); }
-                finally { timer.Stop(); }
-
+                WaitFor(() => preview.Source != original);
                 Assert.NotSame(original, preview.Source);
                 var pixel = new byte[4];
                 ((BitmapSource)preview.Source).CopyPixels(new Int32Rect(470, 230, 1, 1), pixel, 4, 0);

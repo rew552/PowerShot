@@ -30,6 +30,7 @@ namespace PowerShot.Controllers
         private readonly Func<string> _currentDirectory;
 
         private bool _suppress;
+        private bool _sequenceEdited;
 
         public FileNameComposer(TextBox prefixBox, TextBox sequenceBox,
             ComboBox digitsBox, ComboBox formatBox, TextBlock previewLabel,
@@ -89,10 +90,16 @@ namespace PowerShot.Controllers
         public void Refresh()
         {
             UpdateInputInterlock();
+            _sequenceEdited = false;
             _suppress = true;
             UpdateSequence();
             _suppress = false;
             UpdateFileNamePreview(true);
+        }
+
+        public void RefreshIfAutomatic()
+        {
+            if (!_sequenceEdited) Refresh();
         }
 
         public void SuggestAfterConflict()
@@ -227,6 +234,7 @@ namespace PowerShot.Controllers
         private void OnSequenceChanged(object sender, TextChangedEventArgs e)
         {
             if (_suppress) return;
+            _sequenceEdited = true;
             UpdateFileNamePreview(false);
         }
 
@@ -261,7 +269,7 @@ namespace PowerShot.Controllers
         private void OnFormatChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_suppress) return;
-            UpdateFileNamePreview(true);
+            UpdateFileNamePreview(!_sequenceEdited);
         }
     }
 }

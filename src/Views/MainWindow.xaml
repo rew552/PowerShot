@@ -478,6 +478,10 @@
                                 DockPanel.Dock="Left"
                                 Margin="0,0,8,0"/>
                         
+                        <Button x:Name="RefreshButton" DockPanel.Dock="Right"
+                                Style="{StaticResource SecondaryButton}" Content="更新" Padding="10,4"
+                                Margin="8,0,0,0" ToolTip="一覧と自動ファイル名を更新 (F5)"/>
+
                         <Border Background="#1E1E1E"
                                 BorderBrush="#3F3F46"
                                 BorderThickness="1"
@@ -563,6 +567,8 @@
                             </GridView>
                         </ListView.View>
                     </ListView>
+                    <TextBlock x:Name="ExplorerError" Grid.Row="3" Visibility="Collapsed"
+                               TextWrapping="Wrap" Foreground="#F4C374" Margin="10,30,10,8"/>
         
                     <!-- Input Form -->
                     <Border Grid.Row="4"
