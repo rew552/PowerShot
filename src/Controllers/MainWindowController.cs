@@ -58,7 +58,8 @@ namespace PowerShot.Controllers
 
         public bool Saved { get; private set; }
 
-        public MainWindowController(Window window, Bitmap capturedBitmap, string scriptDir, AppSettings settings, SessionState session)
+        public MainWindowController(Window window, Bitmap capturedBitmap, string scriptDir, AppSettings settings,
+            SessionState session, DateTime? capturedAt = null)
         {
             _window = window;
             _capturedBitmap = capturedBitmap;
@@ -75,7 +76,7 @@ namespace PowerShot.Controllers
 
             FindControls();
             BindEvents();
-            Initialize();
+            Initialize(capturedAt ?? DateTime.Now);
         }
 
         private string ResolveInitialDirectory(string rootPath)
@@ -136,7 +137,7 @@ namespace PowerShot.Controllers
             _window.Closing += Window_Closing;
         }
 
-        private void Initialize()
+        private void Initialize(DateTime capturedAt)
         {
             double maxWidth = SystemParameters.WorkArea.Width * 0.9;
             double maxHeight = SystemParameters.WorkArea.Height * 0.9;
@@ -163,7 +164,7 @@ namespace PowerShot.Controllers
                 (TextBox)_window.FindName("CropYTextBox"),
                 (TextBox)_window.FindName("CropWidthTextBox"),
                 (TextBox)_window.FindName("CropHeightTextBox"),
-                _capturedBitmap, _settings, OnCropChanged);
+                _capturedBitmap, _settings, SchedulePreview);
             _cropController.Initialize();
 
             CheckBox cropEnableBox = (CheckBox)_window.FindName("CropEnableCheckBox");
@@ -184,8 +185,8 @@ namespace PowerShot.Controllers
                 (ComboBox)_window.FindName("OverlayTextPositionComboBox"),
                 (Button)_window.FindName("UpdatePreviewButton"),
                 _settings,
-                SaveSettings,
-                RedrawPreview);
+                SchedulePreview,
+                SaveSettingsAndRedraw);
             _overlayController.Initialize();
 
             _fileNameComposer = new FileNameComposer(
@@ -194,12 +195,14 @@ namespace PowerShot.Controllers
                 (ComboBox)_window.FindName("DigitsComboBox"),
                 (ComboBox)_window.FindName("FormatComboBox"),
                 (TextBlock)_window.FindName("FileNamePreview"),
-                _settings, () => _currentDirectory);
+                (TextBlock)_window.FindName("NameConflictMessage"),
+                capturedAt, () => _currentDirectory);
             _fileNameComposer.Initialize(_session);
 
             if (_capturedBitmap != null) RedrawPreview();
 
-            NavigateToDirectory(_currentDirectory);
+            UpdatePathDisplay();
+            if (Directory.Exists(_currentDirectory)) RefreshExplorer();
 
             // Initial focus on prefix entry
             ((TextBox)_window.FindName("PrefixTextBox")).Focus();
@@ -447,39 +450,43 @@ namespace PowerShot.Controllers
                 return;
             }
 
+            // Saving must not depend on the delayed preview having run.
+            _overlayController.SyncSettings();
             string format = _fileNameComposer.GetFormat();
             string fileName = _fileNameComposer.GetFileName();
 
-            using (Bitmap clonedBmp = (Bitmap)_capturedBitmap.Clone())
+            string error;
+            bool nameConflict;
+            try
             {
-                Bitmap cropBmp = null;
-                string error;
-                try
+                using (Bitmap finalBmp = CopyForSave())
                 {
-                    if (_settings.CropEnabled)
-                    {
-                        Rectangle cropRect = CropController.ClampRect(
-                            _settings.CropX, _settings.CropY,
-                            _settings.CropWidth, _settings.CropHeight,
-                            clonedBmp.Width, clonedBmp.Height);
-                        cropBmp = clonedBmp.Clone(cropRect, clonedBmp.PixelFormat);
-                    }
-
-                    Bitmap finalBmp = cropBmp ?? clonedBmp;
                     ApplyOverlays(finalBmp, false);
-                    error = FileManager.SaveImage(finalBmp, _currentDirectory, fileName, format, _settings.JpegQuality);
+                    error = FileManager.SaveImage(finalBmp, _currentDirectory, fileName, format,
+                        _settings.JpegQuality, out nameConflict);
                 }
-                finally
-                {
-                    if (cropBmp != null) cropBmp.Dispose();
-                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("保存用の画像を作成できませんでした。\n" + ex.Message,
+                    "PowerShot - 保存エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
 
-                if (error != null)
-                {
-                    MessageBox.Show(error, "PowerShot - 保存エラー",
-                        MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
-                }
+            if (nameConflict)
+            {
+                ((TabControl)_window.FindName("EditorTabs")).SelectedIndex = 0;
+                RefreshExplorer();
+                _fileNameComposer.SuggestAfterConflict();
+                if (_previewRedrawTimer != null && _previewRedrawTimer.IsEnabled)
+                    SaveSettingsAndRedraw();
+                _saveButton.Focus();
+                return;
+            }
+            if (error != null)
+            {
+                MessageBox.Show(error, "PowerShot - 保存エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
             }
 
             Saved = true;
@@ -487,6 +494,15 @@ namespace PowerShot.Controllers
             _session.LastDirectory = _currentDirectory;
 
             _window.Close();
+        }
+
+        private Bitmap CopyForSave()
+        {
+            if (!_settings.CropEnabled) return (Bitmap)_capturedBitmap.Clone();
+            Rectangle crop = CropController.ClampRect(
+                _settings.CropX, _settings.CropY, _settings.CropWidth, _settings.CropHeight,
+                _capturedBitmap.Width, _capturedBitmap.Height);
+            return _capturedBitmap.Clone(crop, _capturedBitmap.PixelFormat);
         }
 
         // --- Settings dialog ---
@@ -525,14 +541,14 @@ namespace PowerShot.Controllers
         {
             _settings.CropEnabled = enabled;
             _cropController.SetActive(enabled);
-            SaveSettings();
-            RedrawPreview();
+            SaveSettingsAndRedraw();
         }
 
-        private void OnCropChanged()
+        private void SaveSettingsAndRedraw()
         {
+            if (_previewRedrawTimer != null) _previewRedrawTimer.Stop();
             SaveSettings();
-            RedrawPreviewDebounced();
+            RedrawPreview();
         }
 
         // --- Preview rendering ---
@@ -548,14 +564,13 @@ namespace PowerShot.Controllers
             }
         }
 
-        // Coalesces bursts of redraw requests (e.g. crop textbox typing) into a single render.
-        // Why: cloning a 4K bitmap + GDI roundtrip per keystroke is wasteful.
-        private void RedrawPreviewDebounced()
+        // Apply edits in memory immediately, but batch disk writes and bitmap rendering.
+        private void SchedulePreview()
         {
             if (_previewRedrawTimer == null)
             {
                 _previewRedrawTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-                _previewRedrawTimer.Tick += (s, e) => { _previewRedrawTimer.Stop(); RedrawPreview(); };
+                _previewRedrawTimer.Tick += (s, e) => SaveSettingsAndRedraw();
             }
             _previewRedrawTimer.Stop();
             _previewRedrawTimer.Start();
@@ -585,7 +600,9 @@ namespace PowerShot.Controllers
                 DeleteButton_Click(null, null);
                 e.Handled = true;
             }
-            else if (e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            else if ((e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+                || (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None
+                    && e.OriginalSource == _window.FindName("OverlayTextBox")))
             {
                 SaveButton_Click(null, null);
                 e.Handled = true;
@@ -594,7 +611,11 @@ namespace PowerShot.Controllers
 
         private void Window_Closing(object sender, CancelEventArgs e)
         {
-            if (_previewRedrawTimer != null) _previewRedrawTimer.Stop();
+            if (_previewRedrawTimer != null && _previewRedrawTimer.IsEnabled)
+            {
+                _previewRedrawTimer.Stop();
+                SaveSettings();
+            }
             _fileNameComposer.WriteSessionState(_session);
             _session.LastDirectory = _currentDirectory;
         }

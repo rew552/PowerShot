@@ -61,6 +61,60 @@ namespace PowerShot.Tests
             }
         }
 
+        [Theory]
+        [InlineData("png")]
+        [InlineData("jpg")]
+        public void SaveImage_SameNameKeepsTheOriginalBytesAndLeavesNoTemporaryFile(string format)
+        {
+            string name = "手順_001." + format;
+            string path = Path.Combine(_testDir, name);
+            using var image = new Bitmap(32, 32);
+            using (var graphics = Graphics.FromImage(image)) graphics.Clear(Color.Red);
+            Assert.Null(FileManager.SaveImage(image, _testDir, name, format, 80));
+            byte[] original = File.ReadAllBytes(path);
+
+            using (var graphics = Graphics.FromImage(image)) graphics.Clear(Color.Blue);
+            string error = FileManager.SaveImage(image, _testDir, name, format, 80);
+
+            Assert.Equal(original, File.ReadAllBytes(path));
+            Assert.NotNull(error);
+            Assert.Equal(path, Assert.Single(Directory.GetFiles(_testDir)));
+        }
+
+        [Theory]
+        [InlineData("png")]
+        [InlineData("jpg")]
+        public void SaveImage_ConcurrentWritersCannotReplaceTheWinner(string format)
+        {
+            string name = "SS_20261220_101112." + format;
+            string[] errors = new string[4];
+            Parallel.For(0, errors.Length, index =>
+            {
+                using var image = new Bitmap(32 + index, 32);
+                errors[index] = FileManager.SaveImage(image, _testDir, name, format, 80);
+            });
+
+            int winner = Assert.Single(Enumerable.Range(0, errors.Length), i => errors[i] == null);
+            string file = Assert.Single(Directory.GetFiles(_testDir));
+            Assert.Equal(name, Path.GetFileName(file));
+            using var saved = new Bitmap(file);
+            Assert.Equal(32 + winner, saved.Width);
+        }
+
+        [Fact]
+        public void SaveImage_EncodingFailureLeavesDirectoryEmptyAndAllowsRetry()
+        {
+            using var broken = new Bitmap(32, 32);
+            broken.Dispose();
+            Assert.NotNull(FileManager.SaveImage(broken, _testDir, "retry.png", "png", 80));
+            Assert.Empty(Directory.GetFileSystemEntries(_testDir));
+
+            using var image = new Bitmap(64, 32);
+            Assert.Null(FileManager.SaveImage(image, _testDir, "retry.png", "png", 80));
+            using var saved = new Bitmap(Assert.Single(Directory.GetFiles(_testDir)));
+            Assert.Equal(64, saved.Width);
+        }
+
         [Fact]
         public void SaveImage_InvalidPath_ReturnsErrorMessage()
         {

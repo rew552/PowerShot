@@ -436,7 +436,7 @@
                 </Border>
         
                 <!-- ===== RIGHT COLUMN: Explorer + Form ===== -->
-                <TabControl Grid.Column="1" Style="{StaticResource DarkTabControl}" Margin="8,4,0,0">
+                <TabControl x:Name="EditorTabs" Grid.Column="1" Style="{StaticResource DarkTabControl}" Margin="8,4,0,0">
                     <TabItem Header="💾 保存" Style="{StaticResource DarkTabItem}">
                         <Grid Margin="0,8,0,0" Grid.IsSharedSizeScope="True">
                     <Grid.RowDefinitions>
@@ -610,6 +610,7 @@
                                     Padding="8,5"
                                     Margin="0,0,0,10">
                                 <TextBlock x:Name="FileNamePreview"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                                            Foreground="#569CD6"
                                            FontFamily="Consolas, Yu Gothic UI"
                                            FontSize="{StaticResource FontSizeSmall}"
@@ -617,6 +618,11 @@
                                            Text="ファイル名プレビュー"/>
                             </Border>
         
+                            <TextBlock x:Name="NameConflictMessage"
+                                       Visibility="Collapsed" Foreground="#F4C374"
+                                       TextWrapping="Wrap" Margin="0,0,0,8"
+                                       Text="同名の項目があります。&#x0a;候補を確認し、もう一度保存してください。"/>
+
                             <!-- Save Button -->
                             <Button x:Name="SaveButton" 
                                     Style="{StaticResource PrimaryButton}" 
@@ -695,7 +701,8 @@
                                 <!-- Update Button -->
                                 <Button x:Name="UpdatePreviewButton" 
                                         Style="{StaticResource PrimaryButton}" 
-                                        Content="🔄 プレビューを更新" 
+                                        Content="🔄 今すぐプレビューを更新"
+                                        ToolTip="入力を止めると自動で更新されます。"
                                         Margin="0,0,0,10"
                                         Padding="0,10"
                                         FontSize="{StaticResource FontSizeBase}"

@@ -17,32 +17,31 @@ namespace PowerShot.Controllers
     /// </summary>
     internal class FileNameComposer
     {
-        // ComboBox index reserved for the "日時" (yyyyMMdd-HHmmss) entry.
+        // ComboBox index reserved for the "日時" entry.
         private const int DigitsTimestampIndex = 6;
-
-        // Fixed timestamp format used by the 日時 mode.
-        private const string TimestampFormat = "yyyyMMdd_HHmmss";
 
         private readonly TextBox _prefixBox;
         private readonly TextBox _sequenceBox;
         private readonly ComboBox _digitsBox;
         private readonly ComboBox _formatBox;
         private readonly TextBlock _previewLabel;
-        private readonly AppSettings _settings;
+        private readonly TextBlock _conflictMessage;
+        private readonly DateTime _capturedAt;
         private readonly Func<string> _currentDirectory;
 
         private bool _suppress;
 
         public FileNameComposer(TextBox prefixBox, TextBox sequenceBox,
             ComboBox digitsBox, ComboBox formatBox, TextBlock previewLabel,
-            AppSettings settings, Func<string> currentDirectoryProvider)
+            TextBlock conflictMessage, DateTime capturedAt, Func<string> currentDirectoryProvider)
         {
             _prefixBox = prefixBox;
             _sequenceBox = sequenceBox;
             _digitsBox = digitsBox;
             _formatBox = formatBox;
             _previewLabel = previewLabel;
-            _settings = settings;
+            _conflictMessage = conflictMessage;
+            _capturedAt = capturedAt;
             _currentDirectory = currentDirectoryProvider;
         }
 
@@ -72,7 +71,7 @@ namespace PowerShot.Controllers
             _suppress = false;
 
             BindEvents();
-            UpdateInputInterlock();
+            Refresh();
         }
 
         private void BindEvents()
@@ -90,16 +89,24 @@ namespace PowerShot.Controllers
         public void Refresh()
         {
             UpdateInputInterlock();
+            _suppress = true;
             UpdateSequence();
-            UpdateFileNamePreview();
+            _suppress = false;
+            UpdateFileNamePreview(true);
+        }
+
+        public void SuggestAfterConflict()
+        {
+            Refresh();
+            _conflictMessage.Visibility = Visibility.Visible;
         }
 
         /// <summary>Populate prefix/digits from a clicked file's name. Sequence is left auto-tracked.</summary>
         public void ApplyFromFileName(string fileName)
         {
             string nameNoExt = Path.GetFileNameWithoutExtension(fileName);
-            var matchTimestamp = Regex.Match(nameNoExt, @"^(.+?)_(\d{8}_\d{6})$");
-            var matchTimestampOnly = Regex.Match(nameNoExt, @"^(\d{8}_\d{6})$");
+            var matchTimestamp = Regex.Match(nameNoExt, @"^(.+?)_(\d{8}_\d{6})(?:_\d{2,})?$");
+            var matchTimestampOnly = Regex.Match(nameNoExt, @"^(\d{8}_\d{6})(?:_\d{2,})?$");
             var matchSimple = Regex.Match(nameNoExt, @"^(.+?)_(\d+)$");
 
             _suppress = true;
@@ -128,7 +135,6 @@ namespace PowerShot.Controllers
 
             _suppress = false;
 
-            UpdateInputInterlock();
             Refresh();
         }
 
@@ -154,8 +160,8 @@ namespace PowerShot.Controllers
 
         public string GetFileName()
         {
-            return FileManager.GenerateFileName(
-                _prefixBox.Text, "", _sequenceBox.Text, GetFormat());
+            // A save must use exactly what was shown, even if the directory has changed.
+            return _previewLabel.Text;
         }
 
         public void WriteSessionState(SessionState session)
@@ -182,7 +188,7 @@ namespace PowerShot.Controllers
             if (digits == -1)
             {
                 _sequenceBox.MaxLength = 50;
-                _sequenceBox.Text = DateTime.Now.ToString(TimestampFormat);
+                _sequenceBox.Text = _capturedAt.ToString(FileNamingLogic.TimestampFormat);
                 return;
             }
 
@@ -195,23 +201,33 @@ namespace PowerShot.Controllers
             _sequenceBox.Text = seq.ToString("D" + maxLen);
         }
 
-        private void UpdateFileNamePreview()
+        private void UpdateFileNamePreview(bool automatic)
         {
-            if (_previewLabel == null) return;
-            _previewLabel.Text = GetFileName();
+            string name = FileNamingLogic.GenerateFileName(
+                GetPrefix(), "", _sequenceBox.Text, GetFormat(), _capturedAt);
+            bool timestamp = string.IsNullOrWhiteSpace(GetPrefix()) || GetDigits() == -1;
+            if (automatic && timestamp && FileManager.ValidateName(name) == null)
+            {
+                string directory = _currentDirectory();
+                string stem = Path.GetFileNameWithoutExtension(name);
+                for (int copy = 2; FileManager.NameExists(directory, name); copy++)
+                    name = string.Format("{0}_{1:D2}.{2}", stem, copy, GetFormat());
+            }
+
+            _previewLabel.Text = name;
+            _conflictMessage.Visibility = Visibility.Collapsed;
         }
 
         private void OnPrefixChanged(object sender, TextChangedEventArgs e)
         {
             if (_suppress) return;
-            UpdateInputInterlock();
             Refresh();
         }
 
         private void OnSequenceChanged(object sender, TextChangedEventArgs e)
         {
             if (_suppress) return;
-            UpdateFileNamePreview();
+            UpdateFileNamePreview(false);
         }
 
         private void OnSequencePreviewInput(object sender, TextCompositionEventArgs e)
@@ -244,7 +260,8 @@ namespace PowerShot.Controllers
 
         private void OnFormatChanged(object sender, SelectionChangedEventArgs e)
         {
-            UpdateFileNamePreview();
+            if (_suppress) return;
+            UpdateFileNamePreview(true);
         }
     }
 }

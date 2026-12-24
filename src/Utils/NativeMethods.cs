@@ -12,6 +12,9 @@ namespace PowerShot.Utils
         public static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
         [DllImport("user32.dll")]
+        public static extern uint GetClipboardSequenceNumber();
+
+        [DllImport("user32.dll")]
         public static extern bool SetProcessDPIAware();
 
         // Windows 10 1607+ (build 14393). DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4

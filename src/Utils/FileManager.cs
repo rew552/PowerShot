@@ -12,9 +12,10 @@ namespace PowerShot.Utils
             return FileNamingLogic.ValidateName(name);
         }
 
-        public static string GenerateFileName(string prefix, string optionName, string seqStr, string format)
+        public static bool NameExists(string directory, string fileName)
         {
-            return FileNamingLogic.GenerateFileName(prefix, optionName, seqStr, format);
+            string path = Path.Combine(directory, fileName);
+            return File.Exists(path) || Directory.Exists(path);
         }
 
         /// <summary>
@@ -23,40 +24,80 @@ namespace PowerShot.Utils
         /// </summary>
         public static string SaveImage(Bitmap bitmap, string directory, string fileName, string format, long jpgQuality)
         {
+            bool nameConflict;
+            return SaveImage(bitmap, directory, fileName, format, jpgQuality, out nameConflict);
+        }
+
+        public static string SaveImage(Bitmap bitmap, string directory, string fileName, string format,
+            long jpgQuality, out bool nameConflict)
+        {
+            nameConflict = false;
+            string tempPath = null;
             try
             {
-                if (!Directory.Exists(directory))
+                string error = ValidateName(fileName);
+                if (error != null) return error;
+
+                Directory.CreateDirectory(directory);
+                if (NameExists(directory, fileName))
                 {
-                    Directory.CreateDirectory(directory);
+                    nameConflict = true;
+                    return "同名のファイルまたはフォルダがあります。";
                 }
 
-                string fullPath = Path.Combine(directory, fileName);
-
-                if (format.Equals("jpg", StringComparison.OrdinalIgnoreCase))
+                // Only publish a complete image. Never remove a path we failed to create.
+                string candidate = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+                using (var stream = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    var jpgEncoder = GetEncoder(ImageFormat.Jpeg);
-                    if (jpgEncoder != null)
-                    {
-                        var encoderParams = new EncoderParameters(1);
-                        encoderParams.Param[0] = new EncoderParameter(
-                            System.Drawing.Imaging.Encoder.Quality, jpgQuality);
-                        bitmap.Save(fullPath, jpgEncoder, encoderParams);
-                    }
-                    else
-                    {
-                        bitmap.Save(fullPath, ImageFormat.Jpeg);
-                    }
-                }
-                else
-                {
-                    bitmap.Save(fullPath, ImageFormat.Png);
+                    tempPath = candidate;
+                    EncodeImage(bitmap, stream, format, jpgQuality);
                 }
 
-                return null; // success
+                try
+                {
+                    // Same directory, no replacement even if another writer won the race.
+                    File.Move(tempPath, Path.Combine(directory, fileName));
+                    tempPath = null;
+                    return null;
+                }
+                catch (IOException)
+                {
+                    nameConflict = NameExists(directory, fileName);
+                    throw;
+                }
             }
             catch (Exception ex)
             {
                 return string.Format("ファイルの保存に失敗しました:\n{0}", ex.Message);
+            }
+            finally
+            {
+                if (tempPath != null)
+                {
+                    try { File.Delete(tempPath); }
+                    catch (Exception ex) { Console.WriteLine("  [Warn] 一時ファイルの削除に失敗しました: " + ex.Message); }
+                }
+            }
+        }
+
+        private static void EncodeImage(Bitmap bitmap, Stream stream, string format, long jpgQuality)
+        {
+            if (!format.Equals("jpg", StringComparison.OrdinalIgnoreCase))
+            {
+                bitmap.Save(stream, ImageFormat.Png);
+                return;
+            }
+
+            var encoder = GetEncoder(ImageFormat.Jpeg);
+            if (encoder == null)
+            {
+                bitmap.Save(stream, ImageFormat.Jpeg);
+                return;
+            }
+            using (var parameters = new EncoderParameters(1))
+            {
+                parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, jpgQuality);
+                bitmap.Save(stream, encoder, parameters);
             }
         }
 
@@ -65,7 +106,7 @@ namespace PowerShot.Utils
         private static ImageCodecInfo GetEncoder(ImageFormat format)
         {
             if (_codecs == null)
-                _codecs = ImageCodecInfo.GetImageDecoders();
+                _codecs = ImageCodecInfo.GetImageEncoders();
 
             foreach (var codec in _codecs)
             {

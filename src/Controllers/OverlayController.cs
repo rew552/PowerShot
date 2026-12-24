@@ -16,15 +16,13 @@ namespace PowerShot.Controllers
         private readonly ComboBox _textPositionBox;
         private readonly Button _updatePreviewButton;
         private readonly AppSettings _settings;
-        private readonly Action _onSettingsSaved;
+        private readonly Action _onChanged;
         private readonly Action _onPreviewRequested;
-
-        private bool _suppress;
 
         public OverlayController(CheckBox enableBox, CheckBox embedSysInfoBox,
             ComboBox sysInfoPositionBox, TextBox textBox, ComboBox textPositionBox,
             Button updatePreviewButton, AppSettings settings,
-            Action onSettingsSaved, Action onPreviewRequested)
+            Action onChanged, Action onPreviewRequested)
         {
             _enableBox = enableBox;
             _embedSysInfoBox = embedSysInfoBox;
@@ -33,7 +31,7 @@ namespace PowerShot.Controllers
             _textPositionBox = textPositionBox;
             _updatePreviewButton = updatePreviewButton;
             _settings = settings;
-            _onSettingsSaved = onSettingsSaved;
+            _onChanged = onChanged;
             _onPreviewRequested = onPreviewRequested;
         }
 
@@ -41,14 +39,12 @@ namespace PowerShot.Controllers
         {
             if (_settings == null) return;
 
-            _suppress = true;
             if (_enableBox != null) _enableBox.IsChecked = _settings.OverlayEnabled;
             if (_embedSysInfoBox != null) _embedSysInfoBox.IsChecked = _settings.EmbedSysInfo;
             if (_textBox != null) _textBox.Text = _settings.OverlayText;
             ComboBoxHelper.SetSelectedByTag(_sysInfoPositionBox, _settings.SysInfoPosition);
             ComboBoxHelper.SetSelectedByTag(_textPositionBox, _settings.OverlayTextPosition);
-            _suppress = false;
-
+            if (_textBox != null) _textBox.TextChanged += OnSettingsChanged;
             if (_enableBox != null) _enableBox.Click += OnSettingsChanged;
             if (_embedSysInfoBox != null) _embedSysInfoBox.Click += OnSettingsChanged;
             if (_sysInfoPositionBox != null) _sysInfoPositionBox.SelectionChanged += OnSettingsChanged;
@@ -58,8 +54,12 @@ namespace PowerShot.Controllers
 
         private void OnSettingsChanged(object sender, RoutedEventArgs e)
         {
-            if (_suppress || _settings == null) return;
+            SyncSettings();
+            _onChanged();
+        }
 
+        public void SyncSettings()
+        {
             if (_enableBox != null) _settings.OverlayEnabled = _enableBox.IsChecked ?? false;
             if (_embedSysInfoBox != null) _settings.EmbedSysInfo = _embedSysInfoBox.IsChecked ?? false;
             if (_textBox != null) _settings.OverlayText = _textBox.Text;
@@ -69,16 +69,12 @@ namespace PowerShot.Controllers
 
             string txtTag = ComboBoxHelper.GetSelectedTag(_textPositionBox);
             if (txtTag != null) _settings.OverlayTextPosition = txtTag;
-
-            if (_onSettingsSaved != null) _onSettingsSaved();
         }
 
         private void OnUpdatePreviewClicked(object sender, RoutedEventArgs e)
         {
-            if (_settings == null) return;
-            if (_textBox != null) _settings.OverlayText = _textBox.Text;
-            if (_onSettingsSaved != null) _onSettingsSaved();
-            if (_onPreviewRequested != null) _onPreviewRequested();
+            SyncSettings();
+            _onPreviewRequested();
         }
     }
 }

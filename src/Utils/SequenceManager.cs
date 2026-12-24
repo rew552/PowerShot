@@ -33,7 +33,8 @@ namespace PowerShot.Utils
             int maxSeq = 0;
             try
             {
-                var files = Directory.GetFiles(directoryPath);
+                // A folder named "shot_001.png" also blocks that destination.
+                var files = Directory.EnumerateFileSystemEntries(directoryPath);
                 foreach (var file in files)
                 {
                     string fileName = Path.GetFileName(file);
