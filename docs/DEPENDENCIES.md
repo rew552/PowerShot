@@ -1,6 +1,6 @@
 # Project Dependencies & Architecture
 
-PowerShot v3.3 は、PowerShell をランチャーとし、C# (WPF) をインメモリでコンパイル・実行するハイブリッド・アーキテクチャを採用しています。
+PowerShot v3.3 は Windows PowerShell で C# をコンパイルし、WPF で編集画面を、Windows Forms でタスクトレイのアイコンとメニューを表示します。
 
 ## 1. 全体構成図
 
@@ -14,7 +14,18 @@ graph TD
         Program --> SettingsMgr[SettingsManager.cs]
         SettingsMgr --> Settings[AppSettings.cs]
         Program --> Watcher[ClipboardWatcher.cs]
+        Program --> Tray[TrayIcon.cs]
+        Tray --> Watcher
+        Program --> Viewer[ViewerController.cs]
         Watcher --> MainCtrl[MainWindowController.cs]
+    end
+
+    subgraph ViewerLaunch
+        ViewerBat[powershot-viewer.bat] --> ViewerPS[Viewer.ps1]
+        ViewerPS --> Viewer
+        Viewer --> SettingsMgr
+        Viewer --> Template[viewer_template.html]
+        Viewer --> ViewerModels[ViewerModels.cs]
     end
 
     subgraph Controllers
@@ -31,6 +42,7 @@ graph TD
 
     subgraph Utils
         Program --> Native[NativeMethods.cs]
+        Tray --> Native
         Watcher --> Native
         MainCtrl --> FM[FileManager.cs]
         MainCtrl --> Recycle[RecycleBin.cs]
@@ -74,8 +86,9 @@ graph TD
 ### 2.2 コア・ロジック
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
-| `Program.cs` | 起動時の保存先の確認、ライフサイクル管理 | `ClipboardWatcher`, `SettingsManager`, `SettingsWindowController`, `XamlLoader`, `SessionState`, `NativeMethods` |
-| `ClipboardWatcher.cs` | クリップボード更新およびホットキーの監視 | `MainWindowController`, `NativeMethods`, `XamlLoader`, `AppSettings`, `SessionState` |
+| `Program.cs` | 保存先の確認、常駐と終了の制御、ビューア起動処理の受け渡し | `TrayIcon`, `ViewerController`, `ClipboardWatcher`, `SettingsManager`, `SettingsWindowController`, `XamlLoader`, `SessionState`, `NativeMethods` |
+| `TrayIcon.cs` | 監視状態の表示、メニュー操作、ビューアの非同期起動 | `ClipboardWatcher`, `NativeMethods`, `System.Windows.Forms`, `System.Drawing` |
+| `ClipboardWatcher.cs` | クリップボード更新とホットキーの監視、一時停止と再開 | `MainWindowController`, `NativeMethods`, `XamlLoader`, `AppSettings`, `SessionState` |
 
 ### 2.3 UI コントローラー
 | ファイル | 役割 | 依存先 |
@@ -105,9 +118,9 @@ graph TD
 | `SessionState.cs` | 前回のディレクトリ、現在の連番など実行時状態の保持 | - |
 | `ExplorerItem.cs` | 一覧の表示情報と選択時からの変更の照合 | `FileSystemInfo`, `IconHelper`, `NativeMethods` |
 
-## 3. HTML Viewer (独立ツール)
+## 3. HTML Viewer（トレイと単独起動で共用）
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
 | `powershot-viewer.bat` | ビューワー起動バッチ | `Viewer.ps1` |
 | `Viewer.ps1` | ビューワー生成エンジンの起動 | `ViewerController.cs`, `ViewerModels.cs`, `AppSettings.cs`, `SettingsManager.cs` |
-| `ViewerController.cs` | スクリーンショット一覧を HTML として書き出し | `viewer_template.html`, `ViewerModels.cs`, `AppSettings`, `SettingsManager` |
+| `ViewerController.cs` | 保存先を走査し、画像一覧を HTML に書き出して既定のブラウザで開く | `viewer_template.html`, `ViewerModels.cs`, `AppSettings`, `SettingsManager` |
