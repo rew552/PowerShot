@@ -17,25 +17,36 @@ namespace PowerShot.App
         private const int MonitorCaptureHotkeyId = 1;
 
         private HwndSource _hwndSource;
+        private bool _listening;
         private bool _hotkeyRegistered;
+        private readonly Func<uint> _readSequence;
 
         private uint _lastClipboardSequence;
         private bool _isWindowOpen;
+
+        internal bool IsPaused { get; private set; }
+        internal bool IsEditing { get { return _isWindowOpen; } }
 
         private AppSettings _settings;
         private string _scriptPath;
         private SessionState _session;
 
         public ClipboardWatcher(string scriptPath, AppSettings settings, SessionState session)
+            : this(scriptPath, settings, session, NativeMethods.GetClipboardSequenceNumber)
+        {
+        }
+
+        internal ClipboardWatcher(string scriptPath, AppSettings settings, SessionState session, Func<uint> readSequence)
         {
             _scriptPath = scriptPath;
             _settings = settings;
             _session = session;
-            _isWindowOpen = false;
+            _readSequence = readSequence;
         }
 
         public void Start()
         {
+            if (_hwndSource != null) return;
             // Create a hidden window for clipboard message hooking
             var parameters = new HwndSourceParameters("PowerShotClipboardHook")
             {
@@ -45,10 +56,35 @@ namespace PowerShot.App
             };
             _hwndSource = new HwndSource(parameters);
             _hwndSource.AddHook(WndProc);
-            NativeMethods.AddClipboardFormatListener(_hwndSource.Handle);
+            if (!IsPaused) StartListening();
+        }
+
+        internal void SetPaused(bool paused)
+        {
+            if (IsPaused == paused) return;
+            if (paused)
+            {
+                IsPaused = true;
+                StopListening();
+                return;
+            }
+
+            StartListening();
+            // Ignore delayed notifications for the last copy made while monitoring was off.
+            _lastClipboardSequence = _readSequence();
+            IsPaused = false;
+        }
+
+        private void StartListening()
+        {
+            if (_hwndSource == null) return;
+            if (!_listening && !NativeMethods.AddClipboardFormatListener(_hwndSource.Handle))
+                throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+            _listening = true;
 
             // Hardcoded Shift+PrintScreen for active-monitor capture.
             // Failure here just means another app owns the combo — not fatal.
+            if (_hotkeyRegistered) return;
             _hotkeyRegistered = NativeMethods.RegisterHotKey(
                 _hwndSource.Handle, MonitorCaptureHotkeyId,
                 NativeMethods.MOD_SHIFT, NativeMethods.VK_SNAPSHOT);
@@ -58,8 +94,18 @@ namespace PowerShot.App
             }
         }
 
+        private void StopListening()
+        {
+            if (_hwndSource == null) return;
+            if (_hotkeyRegistered && NativeMethods.UnregisterHotKey(_hwndSource.Handle, MonitorCaptureHotkeyId))
+                _hotkeyRegistered = false;
+            if (_listening && NativeMethods.RemoveClipboardFormatListener(_hwndSource.Handle))
+                _listening = false;
+        }
+
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (IsPaused) return IntPtr.Zero;
             if (msg == NativeMethods.WM_CLIPBOARDUPDATE)
             {
                 handled = true;
@@ -116,7 +162,7 @@ namespace PowerShot.App
             try
             {
                 DateTime capturedAt = DateTime.Now;
-                var bitmapSource = ReadNewImage(NativeMethods.GetClipboardSequenceNumber(), Clipboard.GetDataObject);
+                var bitmapSource = ReadNewImage(_readSequence(), Clipboard.GetDataObject);
                 if (bitmapSource == null) return;
 
                 Bitmap bitmap = BitmapSourceToBitmap(bitmapSource);
@@ -133,7 +179,7 @@ namespace PowerShot.App
         internal BitmapSource ReadNewImage(uint sequence, Func<IDataObject> getData)
         {
             // Re-copying the same pixels is a new action. Ignore only repeated notifications.
-            if (_isWindowOpen || (sequence != 0 && sequence == _lastClipboardSequence)) return null;
+            if (IsPaused || _isWindowOpen || (sequence != 0 && sequence == _lastClipboardSequence)) return null;
 
             // Check the formats and read the image from the same clipboard data object.
             IDataObject data = getData();
@@ -165,7 +211,7 @@ namespace PowerShot.App
                 {
                     // Normal mode ignores copies made during editing, including queued notifications.
                     // Never clear the clipboard: it may now belong to another application.
-                    _lastClipboardSequence = NativeMethods.GetClipboardSequenceNumber();
+                    _lastClipboardSequence = _readSequence();
                     _isWindowOpen = false;
                     bitmap.Dispose();
                 };
@@ -230,12 +276,7 @@ namespace PowerShot.App
         {
             if (_hwndSource != null)
             {
-                if (_hotkeyRegistered)
-                {
-                    NativeMethods.UnregisterHotKey(_hwndSource.Handle, MonitorCaptureHotkeyId);
-                    _hotkeyRegistered = false;
-                }
-                NativeMethods.RemoveClipboardFormatListener(_hwndSource.Handle);
+                StopListening();
                 _hwndSource.RemoveHook(WndProc);
                 _hwndSource.Dispose();
                 _hwndSource = null;

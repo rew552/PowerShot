@@ -18,49 +18,47 @@ namespace PowerShot.Controllers
                 string settingsPath = Path.Combine(srcDir, "settings.json");
                 
                 var settings = File.Exists(settingsPath) ? SettingsManager.Load(settingsPath) : AppSettings.Default();
-                string saveFolder = SettingsManager.ResolveSaveFolder(srcDir, settings.SaveFolder);
-
-                if (!Directory.Exists(saveFolder))
-                {
-                    Directory.CreateDirectory(saveFolder);
-                }
-                
-                FolderNode rootNode = ScanDirectory(new DirectoryInfo(saveFolder));
-                
-                string json = "";
-                using (MemoryStream ms = new MemoryStream())
-                {
-                    var serializer = new DataContractJsonSerializer(typeof(FolderNode));
-                    serializer.WriteObject(ms, rootNode);
-                    json = Encoding.UTF8.GetString(ms.ToArray());
-                }
-                
-                string templatePath = Path.Combine(srcDir, "Views", "viewer_template.html");
-                if (!File.Exists(templatePath))
-                {
-                    Console.WriteLine("Template not found: " + templatePath);
-                    return;
-                }
-                
-                string html = File.ReadAllText(templatePath);
-                html = html.Replace("\"[[FOLDER_DATA]]\"", json);
-                
-                string outPath = Path.Combine(srcDir, ".powershot_viewer.html");
-                if (File.Exists(outPath))
-                {
-                    File.SetAttributes(outPath, FileAttributes.Normal);
-                    File.Delete(outPath);
-                }
-                
-                File.WriteAllText(outPath, html, Encoding.UTF8);
-                File.SetAttributes(outPath, FileAttributes.Hidden);
-                
-                Process.Start(new ProcessStartInfo(outPath) { UseShellExecute = true });
+                OpenPage(BuildPage(srcDir, settings.SaveFolder));
             }
             catch (Exception ex)
             {
                 Console.WriteLine("Error generating viewer: " + ex.Message);
             }
+        }
+
+        // Shared by the standalone launcher and the tray. The tray scans on a worker thread.
+        internal static string BuildPage(string srcDir, string saveFolder)
+        {
+            string templatePath = Path.Combine(srcDir, "Views", "viewer_template.html");
+            if (!File.Exists(templatePath))
+                throw new FileNotFoundException("viewer_template.html が見つかりません。", templatePath);
+
+            string folder = SettingsManager.ResolveSaveFolder(srcDir, saveFolder);
+            FolderNode rootNode = ScanDirectory(Directory.CreateDirectory(folder));
+            string json;
+            using (var ms = new MemoryStream())
+            {
+                var serializer = new DataContractJsonSerializer(typeof(FolderNode));
+                serializer.WriteObject(ms, rootNode);
+                json = Encoding.UTF8.GetString(ms.ToArray());
+            }
+
+            string html = File.ReadAllText(templatePath).Replace("\"[[FOLDER_DATA]]\"", json);
+            string outPath = Path.Combine(srcDir, ".powershot_viewer.html");
+            if (File.Exists(outPath))
+            {
+                File.SetAttributes(outPath, FileAttributes.Normal);
+                File.Delete(outPath);
+            }
+
+            File.WriteAllText(outPath, html, Encoding.UTF8);
+            File.SetAttributes(outPath, FileAttributes.Hidden);
+            return outPath;
+        }
+
+        internal static void OpenPage(string path)
+        {
+            using (Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })) { }
         }
         
         private static string FileUrl(string path)
