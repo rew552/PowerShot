@@ -19,6 +19,7 @@ graph TD
 
     subgraph Controllers
         MainCtrl --> CropCtrl[CropController.cs]
+        MainCtrl --> AnnotationCtrl[AnnotationController.cs]
         MainCtrl --> OverlayCtrl[OverlayController.cs]
         MainCtrl --> NameCtrl[FileNameComposer.cs]
         MainCtrl --> SettingsCtrl[SettingsWindowController.cs]
@@ -39,7 +40,9 @@ graph TD
         ExplItem --> Native
         MainCtrl --> Xaml[XamlLoader.cs]
         NameCtrl --> FM
-        OverlayCtrl --> Renderer[OverlayRenderer.cs]
+        MainCtrl --> Renderer[OverlayRenderer.cs]
+        MainCtrl --> AnnotationRenderer[AnnotationRenderer.cs]
+        AnnotationCtrl --> AnnotationRenderer
         OverlayCtrl --> ComboHelper[ComboBoxHelper.cs]
         PrevLaunch --> Xaml
     end
@@ -48,6 +51,8 @@ graph TD
         Program --> Session[SessionState.cs]
         Watcher --> Session
         MainCtrl --> ExplItem[ExplorerItem.cs]
+        AnnotationCtrl --> Annotation[Annotation.cs]
+        AnnotationRenderer --> Annotation
         Recycle --> ExplItem
     end
 
@@ -75,9 +80,10 @@ graph TD
 ### 2.3 UI コントローラー
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
-| `MainWindowController.cs` | 編集結果のコピーと保存、プレビュー制御、保存先の監視とファイル操作 | `CropController`, `OverlayController`, `FileNameComposer`, `SettingsWindowController`, `SettingsManager`, `PreviewLauncher`, `FileManager`, `FileSystemWatcher`, `RecycleBin`, `XamlLoader`, `OverlayRenderer`, `ExplorerItem`, WPF の `Clipboard` と `DataObject` |
+| `MainWindowController.cs` | 編集結果のコピーと保存、プレビュー制御、保存先の監視とファイル操作 | `CropController`, `AnnotationController`, `OverlayController`, `FileNameComposer`, `SettingsWindowController`, `SettingsManager`, `PreviewLauncher`, `FileManager`, `FileSystemWatcher`, `RecycleBin`, `XamlLoader`, `OverlayRenderer`, `AnnotationRenderer`, `ExplorerItem`, WPF の `Clipboard` と `DataObject` |
+| `AnnotationController.cs` | 注釈ツールの選択、描画中の図形、番号と取り消しの管理 | `Annotation`, `AnnotationRenderer`, WPF |
 | `CropController.cs` | プレビュー画像上のトリミング範囲選択ロジック | - |
-| `OverlayController.cs` | テキスト・システム情報の重畳設定管理 | `OverlayRenderer`, `ComboBoxHelper` |
+| `OverlayController.cs` | テキスト・システム情報の重畳設定管理 | `ComboBoxHelper` |
 | `FileNameComposer.cs` | 保存ファイル名の自動生成・連番管理 | `SequenceManager`, `FileManager` |
 | `SettingsWindowController.cs` | 保存先の検証と設定の反映 | `AppSettings`, `SettingsManager` |
 | `PreviewLauncher.cs` | 既存ファイルのプレビュー表示 | `XamlLoader` |
@@ -90,6 +96,8 @@ graph TD
 | `FileManager.cs` | 画像の保存 (JPEG/PNG)、同名の項目の検出 | `FileNamingLogic`, `System.Drawing` |
 | `FileNamingLogic.cs` | ファイル名の生成規則、禁則文字チェック | - |
 | `OverlayRenderer.cs` | GDI+ を使用した画像へのテキスト描画 | `System.Drawing` |
+| `Annotation.cs` | 元画像の座標を使った黒塗り・赤枠・矢印・番号の形状計算 | `System.Drawing`, `WindowsBase` |
+| `AnnotationRenderer.cs` | プレビュー、コピー、保存用の画像への注釈の描画 | `Annotation`, `System.Drawing` |
 | `XamlLoader.cs` | ランタイムでの XAML ファイル読み込み | `PresentationFramework` |
 | `ComboBoxHelper.cs` | ComboBox の Tag ベース選択ヘルパー | - |
 | `SettingsManager.cs` | 保存先のパス解決、書き込みの確認、`settings.json` の読み書き | `AppSettings`, `DataContractJsonSerializer` |

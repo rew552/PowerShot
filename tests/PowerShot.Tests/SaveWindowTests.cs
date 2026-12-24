@@ -12,7 +12,7 @@ using Xunit;
 
 namespace PowerShot.Tests
 {
-    public class SaveWindowTests : IDisposable
+    public partial class SaveWindowTests : IDisposable
     {
         private static readonly DateTime CapturedAt = new DateTime(2026, 12, 20, 10, 11, 12);
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("PowerShot_");
