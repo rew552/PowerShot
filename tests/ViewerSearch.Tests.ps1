@@ -55,6 +55,11 @@ try {
     check(!cards().length, 'local search included nested images');
     scope.click();
     check(cards().length === 2 && get('file-count').textContent.includes('2'), 'nested name match');
+    query('');
+    check(cards().length === 4, 'all images under root');
+    check(cards().every(card => card.querySelector('.thumb-date').getBoundingClientRect().bottom <=
+        card.getBoundingClientRect().bottom), 'more rows cropped the file details');
+    query('sHoT');
     const folders = cards().map(card => card.querySelector('.thumb-folder').textContent);
     check(folders[0] !== folders[1] && folders.every(name => name.includes('共通')), 'ambiguous duplicate names');
     sort.value = 'newest';
@@ -83,7 +88,7 @@ try {
         $probe = Join-Path $src 'probe.html'
         [IO.File]::WriteAllText($probe, $html, [Text.Encoding]::UTF8)
         $output = Join-Path $root 'result.html'
-        $arguments = '--headless --no-first-run --disable-background-networking --disable-extensions --disable-sync ' +
+        $arguments = '--headless --window-size=880,340 --no-first-run --disable-background-networking --disable-extensions --disable-sync ' +
             '--user-data-dir="' + (Join-Path $root 'browser') + '" --dump-dom "' + ([uri]$probe).AbsoluteUri + '"'
         $run = Start-Process -FilePath @($browser)[0] -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $output
         $run.ExitCode | Should Be 0

@@ -6,6 +6,7 @@
     <title>PowerShot Viewer</title>
     <style>
         :root {
+            color-scheme: dark;
             --bg-primary: #252526;
             --bg-secondary: #1E1E1E;
             --bg-tertiary: #2D2D30;
@@ -55,6 +56,13 @@
         }
 
         .folder-item {
+            width: 100%;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            text-align: left;
+            overflow-wrap: anywhere;
             padding: 6px 16px 6px 32px;
             cursor: pointer;
             user-select: none;
@@ -86,12 +94,12 @@
         }
 
         .toolbar {
-            height: 50px;
+            flex-wrap: wrap;
             border-bottom: 1px solid var(--border);
             display: flex;
             align-items: center;
-            padding: 0 16px;
-            gap: 16px;
+            padding: 9px 16px;
+            gap: 8px 16px;
         }
 
         .search-box {
@@ -100,12 +108,42 @@
             color: var(--fg-primary);
             padding: 6px 12px;
             border-radius: 4px;
-            flex: 1;
+            font: inherit;
+            min-width: 0;
+            flex: 1 1 150px;
             max-width: 300px;
             outline: none;
         }
         .search-box:focus {
             border-color: var(--accent);
+        }
+        #folder-select {
+            display: none;
+        }
+
+        .scope-option {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            min-height: 30px;
+        }
+        .scope-option input {
+            margin: 0;
+            width: 16px;
+            height: 16px;
+            accent-color: var(--accent);
+            cursor: pointer;
+        }
+        #file-count {
+            color: var(--fg-secondary);
+            margin-left: auto;
+            white-space: nowrap;
+        }
+        #sort-select {
+            flex: none;
+            width: 130px;
+            cursor: pointer;
         }
 
         #gallery {
@@ -113,11 +151,19 @@
             overflow-y: auto;
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            grid-auto-rows: max-content;
             gap: 16px;
             align-content: start;
         }
+        .empty-state {
+            grid-column: 1 / -1;
+            margin: 40px 0;
+            text-align: center;
+            color: var(--fg-secondary);
+        }
 
         .thumb-card {
+            box-sizing: border-box;
             background-color: var(--bg-secondary);
             border: 1px solid var(--border);
             border-radius: 6px;
@@ -153,6 +199,13 @@
             text-overflow: ellipsis;
             margin-bottom: 4px;
         }
+        .thumb-folder {
+            color: var(--accent);
+            line-height: 1.5;
+            overflow-wrap: anywhere;
+            word-break: keep-all;
+            margin-bottom: 4px;
+        }
         .thumb-date {
             color: var(--fg-secondary);
             font-size: 11px;
@@ -171,6 +224,7 @@
         }
 
         #lightbox-img {
+            min-height: 0;
             max-width: 90vw;
             max-height: 85vh;
             object-fit: contain;
@@ -210,11 +264,20 @@
 
         .lightbox-info {
             margin-top: 16px;
+            max-width: 86vw;
+            max-height: 30vh;
+            overflow: auto;
+            overflow-wrap: anywhere;
             color: var(--fg-primary);
             font-size: 14px;
             background: rgba(0,0,0,0.5);
             padding: 4px 12px;
             border-radius: 4px;
+        }
+        #lightbox-folder:not(:empty) {
+            margin-top: 4px;
+            color: var(--accent);
+            font-size: 13px;
         }
 
         @media (max-width: 768px) {
@@ -223,6 +286,18 @@
             }
             #sidebar {
                 display: none;
+            }
+            .toolbar {
+                gap: 6px 8px;
+                padding: 8px 12px;
+            }
+            #folder-select, #search-input {
+                display: block;
+                flex-basis: calc(50% - 4px);
+                max-width: none;
+            }
+            #sort-select {
+                width: 112px;
             }
         }
 
@@ -248,9 +323,14 @@
 
     <div id="main-content">
         <div class="toolbar">
-            <input type="text" id="search-input" class="search-box" placeholder="名前で検索..." autocomplete="off">
-            <div id="file-count" style="color: var(--fg-secondary); font-size: 13px; flex: 1;"></div>
-            <select id="sort-select" class="search-box" style="flex: 0 0 auto; width: 130px; cursor: pointer;">
+            <select id="folder-select" class="search-box" aria-label="検索するフォルダ"></select>
+            <input type="search" id="search-input" class="search-box" placeholder="ファイル名で検索" aria-label="ファイル名で検索" autocomplete="off">
+            <label class="scope-option">
+                <input type="checkbox" id="include-subfolders" autocomplete="off">
+                サブフォルダを含める
+            </label>
+            <div id="file-count" role="status"></div>
+            <select id="sort-select" class="search-box" aria-label="並べ替え">
                 <option value="name-asc" selected>名前 (昇順)</option>
                 <option value="name-desc">名前 (降順)</option>
                 <option value="newest">新しい順</option>
@@ -265,25 +345,35 @@
         <button id="nav-prev" class="lightbox-nav">❮</button>
         <img id="lightbox-img" src="" alt="">
         <button id="nav-next" class="lightbox-nav">❯</button>
-        <div class="lightbox-info" id="lightbox-filename"></div>
+        <div class="lightbox-info">
+            <div id="lightbox-filename"></div>
+            <div id="lightbox-folder"></div>
+        </div>
     </div>
 
     <script>
         const FOLDER_DATA = "[[FOLDER_DATA]]";
+        let selectedFolder;
         let currentFiles = [];
         let currentLightboxFiles = [];
 
         const folderTree = document.getElementById('folder-tree');
+        const folderSelect = document.getElementById('folder-select');
         const gallery = document.getElementById('gallery');
         const searchInput = document.getElementById('search-input');
+        const includeSubfolders = document.getElementById('include-subfolders');
         const fileCount = document.getElementById('file-count');
         const lightbox = document.getElementById('lightbox');
         const lightboxImg = document.getElementById('lightbox-img');
         const lightboxFilename = document.getElementById('lightbox-filename');
+        const lightboxFolder = document.getElementById('lightbox-folder');
 
-        function renderTree(node, container, depth = 0) {
-            const item = document.createElement('div');
+        function renderTree(node, container, depth = 0, path = node.Name) {
+            const item = document.createElement('button');
             item.className = 'folder-item' + (depth === 0 ? ' root-folder' : '');
+            item.title = path;
+            const option = new Option(path);
+            folderSelect.add(option);
             if (depth > 0) item.style.paddingLeft = `${16 + depth * 16}px`;
 
             const iconSpan = document.createElement('span');
@@ -292,17 +382,21 @@
             item.appendChild(document.createTextNode(' ' + node.Name));
             
             item.onclick = () => {
-                document.querySelectorAll('.folder-item').forEach(el => el.classList.remove('selected'));
+                const previous = folderTree.querySelector('.selected');
+                if (previous) previous.classList.remove('selected');
                 item.classList.add('selected');
-                renderGallery(node.Files);
+                option.selected = true;
+                selectedFolder = node;
+                renderGallery();
             };
 
             container.appendChild(item);
 
             if (node.Children) {
-                node.Children.forEach(child => renderTree(child, container, depth + 1));
+                node.Children.forEach(child => renderTree(child, container, depth + 1, path + ' / ' + child.Name));
             }
         }
+        folderSelect.onchange = () => folderTree.children[folderSelect.selectedIndex].click();
 
         function formatBytes(bytes) {
             if (bytes === 0) return '0 Bytes';
@@ -312,39 +406,56 @@
             return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
         }
 
-        function renderGallery(files) {
-            currentFiles = files;
+        function renderGallery() {
+            currentFiles = [];
+            function collect(node, folder) {
+                node.Files.forEach(file => currentFiles.push({ file, folder }));
+                if (includeSubfolders.checked) {
+                    node.Children.forEach(child => collect(child, folder + ' / ' + child.Name));
+                }
+            }
+            collect(selectedFolder, selectedFolder.Name);
             sortGallery();
         }
+        includeSubfolders.onchange = renderGallery;
 
         function sortGallery() {
             const sortVal = document.getElementById('sort-select').value;
-            if (sortVal === 'newest') {
-                currentFiles.sort((a, b) => new Date(b.Date) - new Date(a.Date));
-            } else if (sortVal === 'oldest') {
-                currentFiles.sort((a, b) => new Date(a.Date) - new Date(b.Date));
-            } else if (sortVal === 'name-asc') {
-                currentFiles.sort((a, b) => a.Name.localeCompare(b.Name));
-            } else if (sortVal === 'name-desc') {
-                currentFiles.sort((a, b) => b.Name.localeCompare(a.Name));
-            }
+            const byDate = sortVal === 'newest' || sortVal === 'oldest';
+            const direction = sortVal === 'newest' || sortVal === 'name-desc' ? -1 : 1;
+            currentFiles.sort((a, b) => {
+                // ViewerController emits dates in yyyy-MM-dd HH:mm:ss order.
+                const order = byDate ? a.file.Date.localeCompare(b.file.Date) : a.file.Name.localeCompare(b.file.Name);
+                return direction * order || a.folder.localeCompare(b.folder);
+            });
             filterGallery();
         }
         document.getElementById('sort-select').onchange = sortGallery;
 
         function filterGallery() {
             const query = searchInput.value.toLowerCase();
-            const filtered = currentFiles.filter(f => f.Name.toLowerCase().includes(query));
+            const filtered = currentFiles.filter(({ file }) => file.Name.toLowerCase().includes(query));
             
-            gallery.innerHTML = '';
-            fileCount.textContent = `${filtered.length} files`;
+            gallery.textContent = '';
+            gallery.scrollTop = 0;
+            fileCount.textContent = `${filtered.length} 件`;
+            if (!filtered.length) {
+                const empty = document.createElement('p');
+                empty.className = 'empty-state';
+                empty.textContent = query ? '一致する画像がありません。' : 'この範囲に画像はありません。';
+                gallery.appendChild(empty);
+                return;
+            }
 
-            filtered.forEach((file, index) => {
+            const cards = document.createDocumentFragment();
+            filtered.forEach(({ file, folder }, index) => {
                 const card = document.createElement('div');
                 card.className = 'thumb-card';
 
                 const img = document.createElement('img');
                 img.className = 'thumb-img';
+                img.loading = 'lazy';
+                img.alt = '';
                 img.src = file.Path;
                 card.appendChild(img);
 
@@ -357,6 +468,14 @@
                 nameDiv.textContent = file.Name;
                 info.appendChild(nameDiv);
 
+                if (includeSubfolders.checked) {
+                    const location = document.createElement('div');
+                    location.className = 'thumb-folder';
+                    location.title = folder;
+                    location.textContent = folder;
+                    info.appendChild(location);
+                }
+
                 const dateDiv = document.createElement('div');
                 dateDiv.className = 'thumb-date';
                 dateDiv.textContent = `${file.Date} - ${formatBytes(file.Size)}`;
@@ -365,8 +484,9 @@
                 card.appendChild(info);
 
                 card.onclick = () => openLightbox(filtered, index);
-                gallery.appendChild(card);
+                cards.appendChild(card);
             });
+            gallery.appendChild(cards);
         }
 
         searchInput.oninput = filterGallery;
@@ -374,9 +494,11 @@
         // Lightbox
         function openLightbox(filesArray, index) {
             currentLightboxFiles = filesArray;
-            const file = filesArray[index];
+            const { file, folder } = filesArray[index];
             lightboxImg.src = file.Path;
+            lightboxImg.alt = file.Name;
             lightboxFilename.textContent = `${file.Name} (${file.Date})`;
+            lightboxFolder.textContent = includeSubfolders.checked ? folder : '';
             lightbox.style.display = 'flex';
             lightbox.dataset.currentIndex = index;
         }
