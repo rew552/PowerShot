@@ -19,8 +19,11 @@ Describe "Viewer.ps1" {
 Describe "SettingsManager.PrepareSaveFolder" {
     BeforeAll {
         $files = @("$PSScriptRoot\..\src\Models\AppSettings.cs", "$PSScriptRoot\..\src\Models\SettingsManager.cs")
-        $refs = @('System', 'System.Xml', 'System.Runtime.Serialization')
-        $settingsManager = Add-Type -Path $files -ReferencedAssemblies $refs -PassThru |
+        $compiler = @{ Path = $files }
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            $compiler.ReferencedAssemblies = @('System', 'System.Xml', 'System.Runtime.Serialization')
+        }
+        $settingsManager = Add-Type @compiler -PassThru |
             Where-Object { $_.FullName -eq 'PowerShot.Models.SettingsManager' }
     }
 
