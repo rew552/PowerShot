@@ -101,8 +101,8 @@ namespace PowerShot.App
 
         private static void RequestExit(Application app, ClipboardWatcher watcher)
         {
-            if (watcher.IsEditing && MessageBox.Show(
-                "画像を編集中です。保存せずに PowerShot を終了しますか？", "PowerShot",
+            if (watcher.IsEditing && TrayIcon.ShowMessage(
+                "画像を編集中です。保存せずに PowerShot を終了しますか？",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
 

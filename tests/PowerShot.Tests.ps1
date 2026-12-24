@@ -9,14 +9,37 @@ Describe "PowerShot.ps1" {
         $content | Should Match "Windows.Forms"
     }
 
-    It "Starts the resident app without keeping a console open or waiting for hidden input" {
-        $launcher = Get-Content -LiteralPath "$PSScriptRoot\..\powershot.bat" -Raw
-        $launcher | Should Match '(?im)^\s*start\s+""\s+.*powershell\.exe'
-        $launcher | Should Match '-WindowStyle\s+Hidden'
-        $launcher | Should Match '-STA\b'
-        $launcher | Should Match '-File\s+"%~dp0src\\PowerShot\.ps1"'
+    It "Reports startup errors without waiting for console input" {
         $script = Get-Content -LiteralPath "$PSScriptRoot\..\src\PowerShot.ps1" -Raw
+        $script | Should Match 'MessageBox\]::Show'
         $script | Should Not Match '\bRead-Host\b'
+    }
+
+    It "Runs the BAT entry point on an STA thread without a console" {
+        $root = Join-Path (Get-PSDrive -Name TestDrive).Root 'Tray #1'
+        $src = [IO.Directory]::CreateDirectory((Join-Path $root 'src')).FullName
+        $bat = Join-Path $root 'powershot.bat'
+        Copy-Item -LiteralPath "$PSScriptRoot\..\powershot.bat" -Destination $bat
+
+        # Run just the startup code. A test should never load the app DLL or display a dialog.
+        $script = Get-Content -LiteralPath "$PSScriptRoot\..\src\PowerShot.ps1" -Raw
+        $launcher = $script.Substring(0, $script.IndexOf('# --- Resolve Paths ---'))
+        $launcher = $launcher -replace '(?ms)^trap \{.*?^\}', 'trap { [IO.File]::WriteAllText((Join-Path $PSScriptRoot "probe.txt"), $$_.Exception.Message); exit 1 }'
+        $launcher | Should Not Match 'MessageBox'
+        $probe = @'
+Add-Type -Namespace Test -Name ConsoleWindow -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();'
+$state = [Threading.Thread]::CurrentThread.GetApartmentState().ToString()
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'probe.txt'), "$state/$([Test.ConsoleWindow]::GetConsoleWindow())")
+'@
+        ($launcher + $probe) | Set-Content -LiteralPath (Join-Path $src 'PowerShot.ps1') -Encoding UTF8
+        & $bat
+        $LASTEXITCODE | Should Be 0
+        $result = Join-Path $src 'probe.txt'
+        $limit = [DateTime]::UtcNow.AddSeconds(15)
+        while (!(Test-Path -LiteralPath $result) -and [DateTime]::UtcNow -lt $limit) {
+            Start-Sleep -Milliseconds 50
+        }
+        [IO.File]::ReadAllText($result) | Should Be 'STA/0'
     }
 }
 

@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using PowerShot.Utils;
+using Wpf = System.Windows;
 
 namespace PowerShot.App
 {
@@ -88,9 +90,21 @@ namespace PowerShot.App
             }
         }
 
+        internal static Wpf.MessageBoxResult ShowMessage(string text, Wpf.MessageBoxButton buttons,
+            Wpf.MessageBoxImage image, Wpf.MessageBoxResult defaultResult)
+        {
+            // The focused tray window is invisible. Keep prompts above the editor or its settings dialog.
+            var owner = Wpf.Application.Current.Windows.OfType<Wpf.Window>().LastOrDefault(window =>
+                window.IsVisible && window.Topmost && window.WindowState != Wpf.WindowState.Minimized);
+            return owner == null
+                ? Wpf.MessageBox.Show(text, "PowerShot", buttons, image, defaultResult)
+                : Wpf.MessageBox.Show(owner, text, "PowerShot", buttons, image, defaultResult);
+        }
+
         private static void ShowError(string message, Exception ex)
         {
-            MessageBox.Show(message + "\n" + ex.Message, "PowerShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ShowMessage(message + "\n" + ex.Message, Wpf.MessageBoxButton.OK, Wpf.MessageBoxImage.Error,
+                Wpf.MessageBoxResult.OK);
         }
 
         private static Icon CreateIcon(bool paused)

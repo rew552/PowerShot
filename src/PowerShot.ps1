@@ -2,6 +2,8 @@
 # PowerShot v3.3 - PowerShell Launcher & Session Manager
 # ============================================================
 
+param([switch]$StartInTray)
+
 # The tray launcher has no interactive console. Keep startup failures visible.
 $ErrorActionPreference = 'Stop'
 trap {
@@ -9,6 +11,17 @@ trap {
     Add-Type -AssemblyName System.Windows.Forms
     [void][System.Windows.Forms.MessageBox]::Show("PowerShot を起動できませんでした。`n$detail", "PowerShot", "OK", "Error")
     exit 1
+}
+
+if ($StartInTray) {
+    # Avoid creating a console or a Windows Terminal tab for the resident process.
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = Join-Path $PSHOME 'powershell.exe'
+    $start.Arguments = '-NoLogo -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    [System.Diagnostics.Process]::Start($start).Dispose()
+    return
 }
 
 # --- Resolve Paths ---
