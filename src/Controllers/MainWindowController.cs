@@ -281,7 +281,10 @@ namespace PowerShot.Controllers
             _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
                 if (sender != _folderWatcher) return; // The window closed or moved to another folder.
-                if (e is ErrorEventArgs) StopWatchingDirectory();
+                // An overflow loses events, but the watcher can still report later changes.
+                var error = e as ErrorEventArgs;
+                if (error != null && !(error.GetException() is InternalBufferOverflowException))
+                    StopWatchingDirectory();
                 _folderTimer.Stop();
                 _folderTimer.Start();
             }));
@@ -321,8 +324,9 @@ namespace PowerShot.Controllers
                     foreach (var item in items)
                     {
                         ExplorerItem previous;
-                        if (selected.TryGetValue(item.FullPath, out previous) && item.Matches(previous))
-                            _explorerListView.SelectedItems.Add(item);
+                        if (!selected.TryGetValue(item.FullPath, out previous)) continue;
+                        item.CaptureIdentity();
+                        if (item.Matches(previous)) _explorerListView.SelectedItems.Add(item);
                     }
                 }
                 finally { _restoringSelection = false; }
@@ -394,7 +398,9 @@ namespace PowerShot.Controllers
             int count = _explorerListView.SelectedItems.Count;
             if (_deleteButton != null) _deleteButton.IsEnabled = count > 0;
 
-            if (_restoringSelection || count != 1) return;
+            if (_restoringSelection) return;
+            foreach (ExplorerItem added in e.AddedItems) added.CaptureIdentity();
+            if (count != 1) return;
             var item = _explorerListView.SelectedItem as ExplorerItem;
             if (item == null || item.IsDirectory) return;
 
@@ -492,7 +498,7 @@ namespace PowerShot.Controllers
             try
             {
                 if (selectedItems.Any(item => !item.IsCurrent()))
-                    throw new IOException("対象が変更されたため移動を中止しました。もう一度選択してください。");
+                    throw new IOException("選択時と同じ項目か確認できないため、移動を中止しました。一覧を確認してください。");
 
                 RecycleBin.Move(selectedItems, new System.Windows.Interop.WindowInteropHelper(_window).Handle);
             }

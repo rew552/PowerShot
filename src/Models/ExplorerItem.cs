@@ -22,6 +22,7 @@ namespace PowerShot.Models
         public DateTime LastModified { get; set; }
         private DateTime CreatedUtc { get; set; }
         private long Size { get; set; }
+        private NativeMethods.FileIdentity? _identity;
 
         public static ExplorerItem FromFileSystemInfo(FileSystemInfo info)
         {
@@ -39,16 +40,26 @@ namespace PowerShot.Models
             };
         }
 
+        // Only selected rows need a file handle. Retain the ID, never the handle.
+        internal void CaptureIdentity()
+        {
+            _identity = NativeMethods.ReadFileIdentity(FullPath);
+        }
+
         public bool Matches(ExplorerItem other)
         {
-            return FullPath == other.FullPath && IsDirectory == other.IsDirectory &&
+            return _identity.HasValue && _identity.Equals(other._identity) &&
+                FullPath == other.FullPath && IsDirectory == other.IsDirectory &&
                 LastModified == other.LastModified && CreatedUtc == other.CreatedUtc && Size == other.Size;
         }
 
         public bool IsCurrent()
         {
             FileSystemInfo info = IsDirectory ? (FileSystemInfo)new DirectoryInfo(FullPath) : new FileInfo(FullPath);
-            return info.Exists && Matches(FromFileSystemInfo(info));
+            if (!info.Exists) return false;
+            var current = FromFileSystemInfo(info);
+            current.CaptureIdentity();
+            return Matches(current);
         }
     }
 }

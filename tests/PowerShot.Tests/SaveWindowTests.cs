@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
@@ -238,6 +239,34 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void WatcherOverflowRescansTheFolderAndKeepsWatching()
+        {
+            _session.LastPrefix = "手順";
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                var number = (TextBox)window.FindName("SequenceTextBox");
+                number.Text = "017";
+
+                // Simulate a lost event followed by the real watcher's overflow notification.
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var field = typeof(MainWindowController).GetField("_folderWatcher", flags);
+                var watcher = Assert.IsType<FileSystemWatcher>(field.GetValue(editor));
+                watcher.EnableRaisingEvents = false;
+                File.WriteAllText(Output("手順_018.png"), "missed");
+                watcher.EnableRaisingEvents = true;
+                typeof(FileSystemWatcher).GetMethod("OnError", flags).Invoke(watcher,
+                    new object[] { new ErrorEventArgs(new InternalBufferOverflowException()) });
+                WaitFor(() => list.Items.Count == 1);
+
+                File.WriteAllText(Output("手順_019.png"), "after rescan");
+                WaitFor(() => list.Items.Count == 2);
+                Assert.Equal("017", number.Text);
+                Assert.Equal("手順_017.png", ((TextBlock)window.FindName("FileNamePreview")).Text);
+            });
+        }
+
+        [Fact]
         public void RefreshAfterFolderIsReplacedFollowsTheNewDirectory()
         {
             File.WriteAllText(Output("古い.png"), "old");
@@ -316,6 +345,59 @@ namespace PowerShot.Tests
                 RefreshList(window);
                 Assert.Empty(list.SelectedItems);
                 Assert.False(button.IsEnabled);
+            });
+        }
+
+        private void ReplaceWithSameMetadata(string path, bool overwrite = false)
+        {
+            var before = new FileInfo(path);
+            var created = before.CreationTimeUtc;
+            var modified = before.LastWriteTimeUtc;
+            var replacement = Path.Combine(_root.FullName, "置換.tmp");
+            File.WriteAllText(replacement, "replaced");
+            Assert.Equal(before.Length, new FileInfo(replacement).Length);
+            File.SetLastWriteTimeUtc(replacement, modified);
+            if (overwrite) File.Copy(replacement, path, true);
+            else File.Replace(replacement, path, null);
+            Assert.Equal(created, File.GetCreationTimeUtc(path));
+            Assert.Equal(modified, File.GetLastWriteTimeUtc(path));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SameMetadataReplacementIsRejectedBeforeTheListRefreshes(bool overwrite)
+        {
+            string path = Output("対象.png");
+            File.WriteAllText(path, "original");
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                list.SelectedIndex = 0;
+                var selected = (ExplorerItem)list.SelectedItem;
+                Assert.True(selected.IsCurrent());
+                ReplaceWithSameMetadata(path, overwrite);
+                Assert.False(selected.IsCurrent());
+                Assert.Equal("replaced", File.ReadAllText(path));
+            });
+        }
+
+        [Fact]
+        public void SameMetadataReplacementDoesNotInheritSelectionInAMultiSelection()
+        {
+            string path = Output("対象.png");
+            File.WriteAllText(path, "original");
+            File.WriteAllText(Output("残す.png"), "unchanged");
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                list.SelectAll();
+                Assert.Equal(2, list.SelectedItems.Count);
+                ReplaceWithSameMetadata(path);
+                RefreshList(window);
+                var remaining = Assert.Single(list.SelectedItems.Cast<ExplorerItem>());
+                Assert.Equal("残す.png", remaining.Name);
+                Assert.True(remaining.IsCurrent());
             });
         }
 

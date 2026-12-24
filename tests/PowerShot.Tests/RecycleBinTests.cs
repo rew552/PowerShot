@@ -18,6 +18,7 @@ namespace PowerShot.Tests
                 var listed = root.EnumerateDirectories().Single();
                 File.WriteAllText(Path.Combine(folder.FullName, "first.png"), "first");
                 var item = ExplorerItem.FromFileSystemInfo(listed);
+                item.CaptureIdentity();
                 Assert.True(item.IsCurrent());
                 folder.LastWriteTimeUtc = DateTime.UtcNow.AddDays(-2);
                 Assert.False(item.IsCurrent());
@@ -34,10 +35,12 @@ namespace PowerShot.Tests
                 string path = Path.Combine(root.FullName, "項目");
                 File.WriteAllText(path, "original");
                 var file = ExplorerItem.FromFileSystemInfo(new FileInfo(path));
+                file.CaptureIdentity();
                 Assert.True(file.IsCurrent());
                 File.Move(path, path + ".old");
                 Assert.False(file.IsCurrent());
                 var folder = ExplorerItem.FromFileSystemInfo(Directory.CreateDirectory(path));
+                folder.CaptureIdentity();
                 Assert.False(file.IsCurrent());
                 Assert.True(folder.IsCurrent());
             }

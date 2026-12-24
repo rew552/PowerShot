@@ -36,6 +36,7 @@ graph TD
         Recycle --> Shell[Windows IFileOperation]
         FM --> FNL[FileNamingLogic.cs]
         ExplItem --> Icon[IconHelper.cs]
+        ExplItem --> Native
         MainCtrl --> Xaml[XamlLoader.cs]
         NameCtrl --> FM
         OverlayCtrl --> Renderer[OverlayRenderer.cs]
@@ -94,7 +95,7 @@ graph TD
 | `SettingsManager.cs` | 保存先のパス解決、書き込みの確認、`settings.json` の読み書き | `AppSettings`, `DataContractJsonSerializer` |
 | `AppSettings.cs` | `settings.json` のデータ構造定義 | `System.Runtime.Serialization` |
 | `SessionState.cs` | 前回のディレクトリ、現在の連番など実行時状態の保持 | - |
-| `ExplorerItem.cs` | 一覧の表示情報と選択時からの変更の照合 | `FileSystemInfo`, `IconHelper` |
+| `ExplorerItem.cs` | 一覧の表示情報と選択時からの変更の照合 | `FileSystemInfo`, `IconHelper`, `NativeMethods` |
 
 ## 3. HTML Viewer (独立ツール)
 | ファイル | 役割 | 依存先 |
