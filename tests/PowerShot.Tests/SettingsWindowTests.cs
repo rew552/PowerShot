@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Controls;
 using PowerShot.Controllers;
@@ -49,6 +51,7 @@ namespace PowerShot.Tests
                 Submit(window, @".\資料\確認 1");
                 Assert.True(controller.SettingsChanged);
                 Assert.True(Directory.Exists(Path.Combine(_project.FullName, "資料", "確認 1")));
+                Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(_project.FullName, "資料", "確認 1")));
                 Assert.False(Directory.Exists(Path.Combine(_project.FullName, "src", "資料")));
                 var saved = SettingsManager.Load(_path);
                 Assert.Equal(@".\資料\確認 1", saved.SaveFolder);
@@ -79,6 +82,34 @@ namespace PowerShot.Tests
                 Submit(window, "修正後");
                 Assert.True(controller.SettingsChanged);
                 Assert.Equal("修正後", SettingsManager.Load(_path).SaveFolder);
+            });
+        }
+
+        [Fact]
+        public void ExistingFolderThatDeniesFileCreationDoesNotReplaceTheSaveFolder()
+        {
+            var folder = new DirectoryInfo(Path.Combine(_project.FullName, "書き込み不可"));
+            // Preserve the test runner's read and cleanup rights, including restricted Windows tokens.
+            var access = _project.GetAccessControl(AccessControlSections.Access);
+            access.SetAccessRuleProtection(true, true);
+            using var user = WindowsIdentity.GetCurrent();
+            access.AddAccessRule(new FileSystemAccessRule(user.User, FileSystemRights.CreateFiles, AccessControlType.Deny));
+            folder.Create(access);
+            Assert.Empty(folder.EnumerateFileSystemInfos());
+            Assert.Throws<UnauthorizedAccessException>(() => File.WriteAllText(Path.Combine(folder.FullName, "check"), ""));
+            var original = File.ReadAllBytes(_path);
+
+            WithDialog((window, controller) =>
+            {
+                Submit(window, folder.FullName);
+                Assert.False(controller.SettingsChanged);
+                Assert.Equal(@".\Screenshots", _settings.SaveFolder);
+                Assert.Equal(original, File.ReadAllBytes(_path));
+                Assert.Equal(Visibility.Visible, ((TextBlock)window.FindName("SettingsError")).Visibility);
+
+                Submit(window, "作成可能");
+                Assert.True(controller.SettingsChanged);
+                Assert.Equal("作成可能", SettingsManager.Load(_path).SaveFolder);
             });
         }
 

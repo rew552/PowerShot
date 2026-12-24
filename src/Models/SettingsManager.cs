@@ -41,6 +41,16 @@ namespace PowerShot.Models
             return Path.GetFullPath(Path.Combine(projectRoot, folder));
         }
 
+        public static void PrepareSaveFolder(string scriptDir, string folder)
+        {
+            string path = ResolveSaveFolder(scriptDir, folder);
+            Directory.CreateDirectory(path);
+
+            // An existing folder can be readable but not writable. Keep the probe short for PowerShell 5.1.
+            string probe = Path.Combine(path, Path.GetFileNameWithoutExtension(Path.GetRandomFileName()));
+            using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+        }
+
         // Return an error to the editor without truncating the last usable settings.
         public static string Save(string path, AppSettings settings)
         {

@@ -104,8 +104,7 @@ namespace PowerShot.Controllers
             string folder = _saveFolderTextBox.Text.Trim();
             try
             {
-                string path = SettingsManager.ResolveSaveFolder(Path.GetDirectoryName(_settingsPath), folder);
-                Directory.CreateDirectory(path);
+                SettingsManager.PrepareSaveFolder(Path.GetDirectoryName(_settingsPath), folder);
             }
             catch (Exception ex)
             {

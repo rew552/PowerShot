@@ -16,6 +16,23 @@ Describe "Viewer.ps1" {
     }
 }
 
+Describe "SettingsManager.PrepareSaveFolder" {
+    BeforeAll {
+        $files = @("$PSScriptRoot\..\src\Models\AppSettings.cs", "$PSScriptRoot\..\src\Models\SettingsManager.cs")
+        $refs = @('System', 'System.Xml', 'System.Runtime.Serialization')
+        $settingsManager = Add-Type -Path $files -ReferencedAssemblies $refs -PassThru |
+            Where-Object { $_.FullName -eq 'PowerShot.Models.SettingsManager' }
+    }
+
+    It "allows a 247-character folder without leaving a probe behind" {
+        $root = (Get-PSDrive -Name TestDrive).Root
+        $folder = Join-Path $root ('d' * (247 - $root.Length - 1))
+        $folder.Length | Should Be 247
+        $settingsManager::PrepareSaveFolder((Join-Path $root 'src'), $folder)
+        [IO.Directory]::GetFiles($folder).Length | Should Be 0
+    }
+}
+
 Describe "FileManager.SaveImage" {
     BeforeAll {
         Add-Type -AssemblyName System.Drawing

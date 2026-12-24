@@ -50,7 +50,7 @@ namespace PowerShot.App
 
             try
             {
-                Directory.CreateDirectory(SettingsManager.ResolveSaveFolder(scriptPath, settings.SaveFolder));
+                SettingsManager.PrepareSaveFolder(scriptPath, settings.SaveFolder);
             }
             catch (Exception ex)
             {
