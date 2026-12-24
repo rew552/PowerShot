@@ -45,10 +45,13 @@ namespace PowerShot.Utils
                     return "同名のファイルまたはフォルダがあります。";
                 }
 
-                // Only publish a complete image. Never remove a path we failed to create.
-                string candidate = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+                // Windows PowerShell 5.1 can reject a longer temporary path even if the final path fits.
+                string tempName = "~" + Path.GetRandomFileName().Replace(".", "");
+                if (tempName.Length > fileName.Length) tempName = tempName.Substring(0, fileName.Length);
+                string candidate = Path.Combine(directory, tempName);
                 using (var stream = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
+                    // Only clean up a file we actually created.
                     tempPath = candidate;
                     EncodeImage(bitmap, stream, format, jpgQuality);
                 }
