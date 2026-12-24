@@ -57,7 +57,7 @@ namespace PowerShot.Tests
         }
 
         private void WithEditor(Action<Window, MainWindowController> check, int width = 480, int height = 240,
-            Action<Bitmap> prepare = null)
+            Action<Bitmap> prepare = null, Action<IDataObject> writeClipboard = null)
         {
             WpfTest.Run(() =>
             {
@@ -65,7 +65,8 @@ namespace PowerShot.Tests
                 using (var graphics = Graphics.FromImage(capture)) graphics.Clear(Color.White);
                 prepare?.Invoke(capture);
                 var window = XamlLoader.LoadWindow(AppContext.BaseDirectory, "MainWindow");
-                var editor = new MainWindowController(window, capture, _root.FullName, _settings, _session, CapturedAt);
+                var editor = new MainWindowController(window, capture, _root.FullName, _settings, _session,
+                    CapturedAt, writeClipboard);
                 try { check(window, editor); }
                 finally { if (!editor.Saved) window.Close(); }
             });
@@ -99,6 +100,127 @@ namespace PowerShot.Tests
                     Assert.True(new Rect(size).Contains(copyArea) && new Rect(size).Contains(saveArea));
                     Assert.False(copyArea.IntersectsWith(saveArea));
                 }
+            });
+        }
+
+        private static void Copy(Window window)
+        {
+            var button = Assert.IsType<Button>(window.FindName("CopyButton"));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        private static byte[] Pixels(BitmapSource image)
+        {
+            var bgra = new FormatConvertedBitmap(image, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+            int stride = bgra.PixelWidth * 4;
+            var pixels = new byte[stride * bgra.PixelHeight];
+            bgra.CopyPixels(pixels, stride, 0);
+            return pixels;
+        }
+
+        [Fact]
+        public void CopyIncludesPendingEditsWithoutSavingOrAdvancingTheSequence()
+        {
+            _settings.CropEnabled = true;
+            _settings.OverlayEnabled = true;
+            _settings.OverlayTextPosition = "BottomRight";
+            _session.LastPrefix = "手順";
+            int writes = 0;
+            BitmapSource copied = null;
+            BitmapSource png = null;
+            WithEditor((window, editor) =>
+            {
+                bool closed = false;
+                window.Closed += (_, _) => closed = true;
+                var number = (TextBox)window.FindName("SequenceTextBox");
+                number.Text = "017";
+                ((TextBox)window.FindName("CropXTextBox")).Text = "40";
+                ((TextBox)window.FindName("CropYTextBox")).Text = "35";
+                ((TextBox)window.FindName("CropWidthTextBox")).Text = "210";
+                ((TextBox)window.FindName("CropHeightTextBox")).Text = "120";
+                ((TextBox)window.FindName("OverlayTextBox")).Text = "最新の文字";
+                Copy(window);
+
+                Assert.Equal(1, writes);
+                Assert.False(closed);
+                Assert.False(editor.Saved);
+                Assert.Empty(Directory.GetFileSystemEntries(_settings.SaveFolder));
+                Assert.Equal("017", number.Text);
+                Assert.Equal("手順_017.png", ((TextBlock)window.FindName("FileNamePreview")).Text);
+                AssertCrop(window, 40, 35, 210, 120);
+                Assert.Equal(210, copied.PixelWidth);
+                Assert.Equal(120, copied.PixelHeight);
+                var pixels = Pixels(copied);
+                Assert.Equal(new byte[] { 0, 0, 255, 255 }, pixels[..4]);
+                Assert.True(pixels[4 * (110 * 210 + 200)] < 200);
+                Assert.Equal(pixels, Pixels(png));
+
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.Equal(1, writes);
+                using var file = File.OpenRead(Output("手順_017.png"));
+                var saved = BitmapFrame.Create(file);
+                Assert.Equal(copied.PixelWidth, saved.PixelWidth);
+                Assert.Equal(copied.PixelHeight, saved.PixelHeight);
+                Assert.Equal(pixels, Pixels(saved));
+            }, prepare: image => image.SetPixel(40, 35, Color.Red), writeClipboard: data =>
+            {
+                writes++;
+                copied = (BitmapSource)data.GetData(DataFormats.Bitmap);
+                var stream = (Stream)data.GetData("PNG", false);
+                png = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            });
+        }
+
+        [Fact]
+        public void CopyRemainsLosslessWithJpegSelectedAndDoesNotValidateAFileName()
+        {
+            _session.LastFormat = "jpg";
+            _settings.JpegQuality = 1;
+            BitmapSource copied = null;
+            WithEditor((window, editor) =>
+            {
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "bad|name";
+                Copy(window);
+                Assert.NotNull(copied);
+                Assert.Equal(480, copied.PixelWidth);
+                Assert.Equal(240, copied.PixelHeight);
+                Assert.Equal(new byte[] { 231, 43, 17, 255 }, Pixels(copied)[..4]);
+                Assert.False(editor.Saved);
+                Assert.Empty(Directory.GetFiles(_settings.SaveFolder));
+            }, prepare: image => image.SetPixel(0, 0, Color.FromArgb(17, 43, 231)),
+                writeClipboard: data => copied = (BitmapSource)data.GetData(DataFormats.Bitmap));
+        }
+
+        [Fact]
+        public void ClipboardFailureKeepsTheWindowEditableAndTheNextCopyUsesNewEdits()
+        {
+            _settings.CropEnabled = true;
+            int attempts = 0;
+            BitmapSource copied = null;
+            WithEditor((window, editor) =>
+            {
+                var button = (Button)window.FindName("CopyButton");
+                var initialLabel = button.Content;
+                var width = (TextBox)window.FindName("CropWidthTextBox");
+                width.Text = "120";
+                Copy(window);
+                Assert.Equal(1, attempts);
+                Assert.Contains("失敗", button.Content.ToString());
+                Assert.Equal("120", width.Text);
+                Assert.True(button.IsEnabled);
+                width.Text = "160";
+                Copy(window);
+                Assert.Equal(2, attempts);
+                Assert.Equal(160, copied.PixelWidth);
+                Assert.Equal("コピーしました", button.Content);
+                WaitFor(() => Equals(button.Content, initialLabel));
+                Assert.False(editor.Saved);
+                Assert.Empty(Directory.GetFiles(_settings.SaveFolder));
+            }, writeClipboard: data =>
+            {
+                if (++attempts == 1) throw new System.Runtime.InteropServices.COMException("Clipboard busy");
+                copied = (BitmapSource)data.GetData(DataFormats.Bitmap);
             });
         }
 
