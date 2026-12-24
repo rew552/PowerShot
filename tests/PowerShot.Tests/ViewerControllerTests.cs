@@ -47,6 +47,39 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void BuildPageUsesTheSelectedFolderAndRefreshesTheExistingViewer()
+        {
+            string src = Path.Combine(_testDir, "src");
+            string views = Directory.CreateDirectory(Path.Combine(src, "Views")).FullName;
+            File.WriteAllText(Path.Combine(views, "viewer_template.html"), "const data = \"[[FOLDER_DATA]]\";");
+            var initial = Directory.CreateDirectory(Path.Combine(_testDir, "Screenshots"));
+            File.WriteAllText(Path.Combine(initial.FullName, "first.png"), "");
+            var next = Directory.CreateDirectory(Path.Combine(_testDir, "別の保存先 #1"));
+            File.WriteAllText(Path.Combine(next.FullName, "second.jpg"), "");
+
+            var path = ViewerController.BuildPage(src, @".\Screenshots");
+            Assert.Equal(Path.Combine(src, ".powershot_viewer.html"), path);
+            Assert.Contains("first.png", File.ReadAllText(path));
+            Assert.DoesNotContain("[[FOLDER_DATA]]", File.ReadAllText(path));
+
+            Assert.Equal(path, ViewerController.BuildPage(src, next.FullName));
+            var page = File.ReadAllText(path);
+            Assert.Contains("second.jpg", page);
+            Assert.DoesNotContain("first.png", page);
+            Assert.True(File.GetAttributes(path).HasFlag(FileAttributes.Hidden));
+        }
+
+        [Fact]
+        public void MissingTemplateDoesNotOpenAnOutOfDatePage()
+        {
+            string src = Directory.CreateDirectory(Path.Combine(_testDir, "src")).FullName;
+            var previous = Path.Combine(src, ".powershot_viewer.html");
+            File.WriteAllText(previous, "old");
+            Assert.Throws<FileNotFoundException>(() => ViewerController.BuildPage(src, "Screenshots"));
+            Assert.Equal("old", File.ReadAllText(previous));
+        }
+
+        [Fact]
         public void ScanDirectory_FiltersImageFiles()
         {
             File.WriteAllText(Path.Combine(_testDir, "test.png"), "");
