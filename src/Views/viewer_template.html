@@ -330,14 +330,14 @@
 
     <div id="main-content">
         <div class="toolbar">
-            <select id="folder-select" class="search-box" aria-label="検索するフォルダ"></select>
+            <select id="folder-select" class="search-box" aria-label="検索するフォルダ" autocomplete="off"></select>
             <input type="search" id="search-input" class="search-box" placeholder="ファイル名で検索" aria-label="ファイル名で検索" autocomplete="off">
             <label class="scope-option">
                 <input type="checkbox" id="include-subfolders" autocomplete="off">
                 サブフォルダを含める
             </label>
             <div id="file-count" role="status"></div>
-            <select id="sort-select" class="search-box" aria-label="並べ替え">
+            <select id="sort-select" class="search-box" aria-label="並べ替え" autocomplete="off">
                 <option value="name-asc" selected>名前 (昇順)</option>
                 <option value="name-desc">名前 (降順)</option>
                 <option value="newest">新しい順</option>

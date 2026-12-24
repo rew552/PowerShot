@@ -53,7 +53,7 @@ Describe 'Viewer folder search' {
 
         $checks = @'
 <script>
-try {
+function checkViewer() {
     const get = id => document.getElementById(id);
     const cards = () => Array.from(document.querySelectorAll('.thumb-card'));
     const paths = () => cards().map(card => card.querySelector('img').src);
@@ -67,6 +67,12 @@ try {
     const query = value => { search.value = value; search.dispatchEvent(new Event('input')); };
     check(scope && !scope.checked, 'missing scope or wrong default');
     check(cards().length === 1 && paths()[0].endsWith('/root.png'), 'root only');
+    if (performance.getEntriesByType('navigation')[0].type === 'back_forward') {
+        check(folderSelect.selectedIndex === 0, 'Back restored a different folder from the displayed images');
+        check(sort.value === 'name-asc', 'Back restored a different sort order from the displayed images');
+        parent.postMessage('PASS', '*');
+        return;
+    }
     query('sHoT');
     check(!cards().length, 'local search included nested images');
     scope.click();
@@ -118,18 +124,34 @@ try {
     check(paths().length === 1 && paths()[0].includes('/B/'), 'compact folder selector');
     scope.click();
     check(document.querySelector('.thumb-folder').textContent.includes('B / 共通'), 'lost parent path');
-    document.body.textContent = 'PASS';
-} catch (error) {
-    document.body.textContent = 'FAIL ' + error.message;
+    // At this point a nested folder and newest-first order are selected.
+    location.href = 'back.html';
 }
+addEventListener('pageshow', () => setTimeout(() => {
+    try { checkViewer(); }
+    catch (error) { parent.postMessage('FAIL ' + error.message, '*'); }
+}, 0));
 </script>
 '@
+        # Keep --dump-dom on one page while the viewer traverses its own history.
+        $hostPage = @'
+<!doctype html><body>
+<iframe src="probe.html" width="480" height="340"></iframe>
+<script>
+onmessage = e => {
+    if (e.source === document.querySelector('iframe').contentWindow) document.body.textContent = e.data;
+};
+</script>
+'@
+        $back = '<!doctype html><script>onload = () => setTimeout(() => history.back(), 0);</script>'
         $html = [IO.File]::ReadAllText($page).Replace('</body>', $checks + '</body>')
-        $probe = Join-Path $src 'probe.html'
-        [IO.File]::WriteAllText($probe, $html, [Text.Encoding]::UTF8)
+        [IO.File]::WriteAllText((Join-Path $src 'probe.html'), $html, [Text.Encoding]::UTF8)
+        [IO.File]::WriteAllText((Join-Path $src 'back.html'), $back)
+        $runner = Join-Path $src 'runner.html'
+        [IO.File]::WriteAllText($runner, $hostPage)
         $output = Join-Path $root 'result.html'
         $arguments = '--headless --window-size=880,340 --no-first-run --disable-gpu --disable-component-update --disable-background-networking --disable-extensions --disable-sync ' +
-            '--user-data-dir="' + (Join-Path $root 'browser') + '" --dump-dom "' + ([uri]$probe).AbsoluteUri + '"'
+            '--user-data-dir="' + (Join-Path $root 'browser') + '" --virtual-time-budget=4000 --dump-dom "' + ([uri]$runner).AbsoluteUri + '"'
         $run = Start-Process -FilePath @($browser)[0] -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $output
         $run.ExitCode | Should Be 0
         $result = [regex]::Match([IO.File]::ReadAllText($output), '<body>([^<]*)</body>')
