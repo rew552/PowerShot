@@ -30,6 +30,7 @@ namespace PowerShot.Controllers
         private string _currentDirectory;
 
         private CropController _cropController;
+        internal AnnotationController Annotations { get; private set; }
         private OverlayController _overlayController;
         private FileNameComposer _fileNameComposer;
         private DispatcherTimer _previewRedrawTimer;
@@ -191,6 +192,8 @@ namespace PowerShot.Controllers
                 (TextBox)_window.FindName("CropHeightTextBox"),
                 _capturedBitmap, _settings, SchedulePreview);
             _cropController.Initialize();
+            Annotations = new AnnotationController(_window,
+                _capturedBitmap == null ? System.Drawing.Size.Empty : _capturedBitmap.Size, RedrawPreview);
 
             CheckBox cropEnableBox = (CheckBox)_window.FindName("CropEnableCheckBox");
             Button resetCropButton = (Button)_window.FindName("ResetCropButton");
@@ -201,7 +204,11 @@ namespace PowerShot.Controllers
                 cropEnableBox.Unchecked += (s, e) => OnCropEnabledToggled(false);
             }
             _cropController.SetActive(_settings.CropEnabled);
-            if (resetCropButton != null) resetCropButton.Click += (s, e) => _cropController.Reset();
+            if (resetCropButton != null) resetCropButton.Click += (s, e) =>
+            {
+                Annotations.Deactivate();
+                _cropController.Reset();
+            };
 
             _overlayController = new OverlayController(
                 (CheckBox)_window.FindName("OverlayEnableCheckBox"),
@@ -622,13 +629,14 @@ namespace PowerShot.Controllers
         {
             // Use the latest edit even when the delayed preview has not been drawn yet.
             if (_settings.CropEnabled) _cropController.Commit();
+            Annotations.Commit();
             _overlayController.SyncSettings();
             Bitmap image = _settings.CropEnabled
                 ? _capturedBitmap.Clone(_cropController.Selection, _capturedBitmap.PixelFormat)
                 : (Bitmap)_capturedBitmap.Clone();
             try
             {
-                ApplyOverlays(image, false);
+                ApplyEdits(image, false);
                 return image;
             }
             catch
@@ -672,6 +680,7 @@ namespace PowerShot.Controllers
 
         private void OnCropEnabledToggled(bool enabled)
         {
+            if (enabled) Annotations.Deactivate();
             _settings.CropEnabled = enabled;
             _cropController.SetActive(enabled);
             SaveSettingsAndRedraw();
@@ -690,8 +699,8 @@ namespace PowerShot.Controllers
         {
             if (_capturedBitmap == null) return;
 
-            // The crop guides are separate WPF elements. Only text needs a new bitmap.
-            if (!_settings.OverlayEnabled)
+            // Crop guides and the current drag are separate WPF elements.
+            if (!_settings.OverlayEnabled && Annotations.Items.Count == 0)
             {
                 if (!_plainPreviewShown) _previewImage.Source = ConvertBitmapToImageSource(_capturedBitmap);
                 _plainPreviewShown = true;
@@ -700,7 +709,7 @@ namespace PowerShot.Controllers
 
             using (Bitmap previewBmp = (Bitmap)_capturedBitmap.Clone())
             {
-                ApplyOverlays(previewBmp, true);
+                ApplyEdits(previewBmp, true);
                 _previewImage.Source = ConvertBitmapToImageSource(previewBmp);
                 _plainPreviewShown = false;
             }
@@ -722,21 +731,29 @@ namespace PowerShot.Controllers
             _previewRedrawTimer.Start();
         }
 
-        private void ApplyOverlays(Bitmap bmp, bool isPreview)
+        private void ApplyEdits(Bitmap bmp, bool isPreview)
         {
-            if (!_settings.OverlayEnabled) return;
-
             Rectangle bounds = (isPreview && _settings.CropEnabled)
                 ? _cropController.Selection
                 : new Rectangle(0, 0, bmp.Width, bmp.Height);
 
             OverlayRenderer.Apply(bmp, _settings, bounds);
+            var origin = !isPreview && _settings.CropEnabled
+                ? _cropController.Selection.Location : System.Drawing.Point.Empty;
+            AnnotationRenderer.Apply(bmp, Annotations.Items, origin);
         }
 
         // --- Window-level events ---
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control &&
+                !(e.OriginalSource is System.Windows.Controls.Primitives.TextBoxBase))
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) Annotations.Undo();
+                return;
+            }
             if (e.Key != Key.C || Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift)) return;
             e.Handled = true;
             if (!e.IsRepeat) CopyEditedImage();
@@ -746,7 +763,8 @@ namespace PowerShot.Controllers
         {
             if (e.Key == Key.Escape)
             {
-                if (!_cropController.CancelDrag()) _window.Close();
+                if (!Annotations.CancelDrag() && !Annotations.Deactivate() && !_cropController.CancelDrag())
+                    _window.Close();
                 e.Handled = true;
             }
             else if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)

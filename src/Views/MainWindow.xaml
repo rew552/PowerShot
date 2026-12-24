@@ -329,6 +329,33 @@
             <Setter Property="Margin" Value="0,4"/>
         </Style>
 
+        <Style x:Key="AnnotationTool" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{StaticResource FgPrimary}"/>
+            <Setter Property="FontFamily" Value="Yu Gothic UI, Segoe UI"/>
+            <Setter Property="FontSize" Value="{StaticResource FontSizeBase}"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="ToolBorder" Background="{StaticResource BgTertiary}"
+                                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ToolBorder" Property="Background" Value="#3E3E42"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="ToolBorder" Property="Background" Value="#164361"/>
+                                <Setter TargetName="ToolBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- TabControl Style -->
         <Style x:Key="DarkTabControl" TargetType="TabControl">
             <Setter Property="Background" Value="Transparent"/>
@@ -416,12 +443,65 @@
                     <ColumnDefinition Width="35*" MinWidth="290"/>
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
         
-                <!-- ===== LEFT COLUMN: Image Preview ===== -->
-                <Border Grid.Column="0" Grid.RowSpan="2"
+                <!-- ===== LEFT COLUMN: Annotation tools and image preview ===== -->
+                <DockPanel x:Name="AnnotationToolbar" Height="32" Margin="0,4,8,8">
+                    <Button x:Name="UndoAnnotationButton" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}"
+                            Height="32" Width="100" Margin="4,0,0,0" Padding="0" IsEnabled="False"
+                            AutomationProperties.Name="注釈を取り消す" AutomationProperties.AcceleratorKey="Ctrl+Z"
+                            ToolTip="直前の注釈を取り消す (Ctrl+Z)">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M 6,1 L 1,6 6,11 M 1,6 H 9 Q 15,6 15,12 V 14"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.6" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                            <TextBlock Text="取り消し"/>
+                        </StackPanel>
+                    </Button>
+                    <UniformGrid Columns="4" Rows="1">
+                        <ToggleButton x:Name="RedactTool" Style="{StaticResource AnnotationTool}"
+                                      AutomationProperties.Name="黒塗り" ToolTip="隠したい範囲をドラッグ。もう一度押すと解除">
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="15" Height="12" RadiusX="1" RadiusY="1" Fill="Black"
+                                           Stroke="#D6D6D6" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock Text="黒塗り"/>
+                            </StackPanel>
+                        </ToggleButton>
+                        <ToggleButton x:Name="FrameTool" Style="{StaticResource AnnotationTool}"
+                                      AutomationProperties.Name="赤枠" ToolTip="囲みたい範囲をドラッグ。もう一度押すと解除">
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="15" Height="12" RadiusX="1" RadiusY="1" Stroke="#FF5662"
+                                           StrokeThickness="2" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock Text="赤枠"/>
+                            </StackPanel>
+                        </ToggleButton>
+                        <ToggleButton x:Name="ArrowTool" Style="{StaticResource AnnotationTool}"
+                                      AutomationProperties.Name="矢印" ToolTip="始点から指し示したい場所までドラッグ。もう一度押すと解除">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Fill="#FF5662" Data="M 0,12 L 9,3 6,1 15,0 14,9 12,6 3,15 Z"
+                                      VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock Text="矢印"/>
+                            </StackPanel>
+                        </ToggleButton>
+                        <ToggleButton x:Name="NumberTool" Style="{StaticResource AnnotationTool}"
+                                      AutomationProperties.Name="番号" ToolTip="クリックした場所に順番に番号を付ける。もう一度押すと解除">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Background="#DF2436" CornerRadius="9" Width="17" Height="17"
+                                        VerticalAlignment="Center" Margin="0,0,6,0" Padding="2">
+                                    <Viewbox>
+                                        <TextBlock x:Name="NextAnnotationNumber" Text="1" Foreground="White"
+                                                   FontFamily="Segoe UI" FontWeight="Bold"/>
+                                    </Viewbox>
+                                </Border>
+                                <TextBlock Text="番号"/>
+                            </StackPanel>
+                        </ToggleButton>
+                    </UniformGrid>
+                </DockPanel>
+                <Border Grid.Column="0" Grid.Row="1" Grid.RowSpan="2"
                         MaxWidth="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Grid}}"
                         MaxHeight="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=Grid}}"
                         Background="#1E1E1E"
@@ -440,13 +520,16 @@
                                     <Rectangle x:Name="CropSelectionRect" Stroke="#38BDF8" StrokeThickness="1.5"
                                                IsHitTestVisible="False" Visibility="Collapsed"/>
                                 </Canvas>
+                                <Canvas x:Name="AnnotationCanvas" Background="Transparent" Cursor="Cross"
+                                        ClipToBounds="True" Focusable="True" FocusVisualStyle="{x:Null}"
+                                        Visibility="Collapsed"/>
                             </Grid>
                         </Viewbox>
                     </Canvas>
                 </Border>
         
                 <!-- ===== RIGHT COLUMN: Explorer + Form ===== -->
-                <TabControl x:Name="EditorTabs" Grid.Column="1" Style="{StaticResource DarkTabControl}" Margin="8,4,0,0">
+                <TabControl x:Name="EditorTabs" Grid.Column="1" Grid.RowSpan="2" Style="{StaticResource DarkTabControl}" Margin="8,4,0,0">
                     <TabItem Header="💾 保存" Style="{StaticResource DarkTabItem}">
                         <Grid Margin="0,8,0,0" Grid.IsSharedSizeScope="True">
                     <Grid.RowDefinitions>
@@ -771,7 +854,7 @@
                 </TabControl>
 
                 <!-- Keep both actions available while cropping or entering text. -->
-                <Grid Grid.Column="1" Grid.Row="1" Height="40" Margin="8,10,0,0">
+                <Grid Grid.Column="1" Grid.Row="2" Height="40" Margin="8,10,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="8"/>
