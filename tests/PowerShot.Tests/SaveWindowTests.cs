@@ -71,6 +71,37 @@ namespace PowerShot.Tests
             });
         }
 
+        [Fact]
+        public void CopyAndSaveAreAvailableOnEveryEditorTabAtMinimumSize()
+        {
+            WithEditor((window, _) =>
+            {
+                var copy = Assert.IsType<Button>(window.FindName("CopyButton"));
+                var save = Assert.IsType<Button>(window.FindName("SaveButton"));
+                Assert.False(copy.IsDefault);
+                Assert.True(save.IsDefault);
+                Assert.Contains("Ctrl+Shift+C", copy.ToolTip.ToString());
+
+                var tabs = (TabControl)window.FindName("EditorTabs");
+                var content = (FrameworkElement)window.Content;
+                var size = new System.Windows.Size(window.MinWidth, window.MinHeight);
+                for (int index = 0; index < tabs.Items.Count; index++)
+                {
+                    tabs.SelectedIndex = index;
+                    content.Measure(size);
+                    content.Arrange(new Rect(size));
+                    content.UpdateLayout();
+                    Rect Bounds(Button button) => button.TransformToAncestor(content)
+                        .TransformBounds(new Rect(button.RenderSize));
+                    Rect copyArea = Bounds(copy);
+                    Rect saveArea = Bounds(save);
+                    Assert.True(copyArea.Width > 0 && copyArea.Height > 0 && saveArea.Width > 0 && saveArea.Height > 0);
+                    Assert.True(new Rect(size).Contains(copyArea) && new Rect(size).Contains(saveArea));
+                    Assert.False(copyArea.IntersectsWith(saveArea));
+                }
+            });
+        }
+
         [Theory]
         [InlineData("png", "")]
         [InlineData("jpg", "確認")]
