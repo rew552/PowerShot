@@ -42,11 +42,16 @@ namespace PowerShot.App
         {
             ConfigureDpiAwareness();
 
-            string settingsPath = Path.Combine(scriptPath, "settings.json");
-            var settings = SettingsManager.Load(settingsPath);
-
             var app = new Application();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+            string settingsPath = Path.Combine(scriptPath, "settings.json");
+            var settings = LoadStartupSettings(settingsPath, dialog => dialog.ShowDialog());
+            if (settings == null)
+            {
+                app.Shutdown();
+                return;
+            }
 
             try
             {
@@ -80,6 +85,35 @@ namespace PowerShot.App
                 Console.CancelKeyPress += cancel;
                 try { app.Run(); }
                 finally { Console.CancelKeyPress -= cancel; }
+            }
+        }
+
+        // Do not start the watcher or any automatic saves until the destination is confirmed.
+        internal static AppSettings LoadStartupSettings(string settingsPath, Action<Window> showDialog)
+        {
+            var onMissing = MissingSettings.Create;
+            while (true)
+            {
+                try
+                {
+                    return SettingsManager.Load(settingsPath, onMissing);
+                }
+                catch (SettingsLoadException ex)
+                {
+                    var window = XamlLoader.LoadWindow(Path.GetDirectoryName(settingsPath), "SettingsWindow");
+                    if (window == null) throw;
+                    var replacement = AppSettings.Default();
+                    var dialog = new SettingsWindowController(window, replacement, settingsPath, 3, ex);
+                    showDialog(window);
+                    if (dialog.SettingsChanged)
+                    {
+                        MessageBox.Show("元の設定ファイルを退避しました。\n" + dialog.BackupPath, "PowerShot",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                        return replacement;
+                    }
+                    if (!dialog.RetryRequested) return null;
+                    if (!ex.CreatingFile) onMissing = MissingSettings.ReportError;
+                }
             }
         }
 

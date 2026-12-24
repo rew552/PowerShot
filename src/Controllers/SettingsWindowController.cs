@@ -13,6 +13,7 @@ namespace PowerShot.Controllers
         private Window _window;
         private AppSettings _settings;
         private string _settingsPath;
+        private readonly SettingsLoadException _failure;
 
         private TextBox _saveFolderTextBox;
         private TextBlock _error;
@@ -28,9 +29,16 @@ namespace PowerShot.Controllers
 
         private int _previewDigits;
         public bool SettingsChanged { get; private set; }
+        internal bool RetryRequested { get; private set; }
+        internal string BackupPath { get; private set; }
 
         public SettingsWindowController(Window window, AppSettings settings, string settingsPath, int previewDigits)
+            : this(window, settings, settingsPath, previewDigits, null) { }
+
+        internal SettingsWindowController(Window window, AppSettings settings, string settingsPath, int previewDigits,
+            SettingsLoadException failure)
         {
+            _failure = failure;
             _window = window;
             _settings = settings;
             _settingsPath = settingsPath;
@@ -72,6 +80,33 @@ namespace PowerShot.Controllers
             _saveFolderTextBox.Text = _settings.SaveFolder;
             _jpegQualitySlider.Value = _settings.JpegQuality;
             _jpegQualityValueLabel.Text = _settings.JpegQuality.ToString();
+
+            if (_failure == null) return;
+
+            _window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            _window.Width = Math.Min(520, SystemParameters.WorkArea.Width);
+            _window.Height = Math.Min(_failure.InvalidContents == null ? 280 : 420, SystemParameters.WorkArea.Height);
+            var notice = (TextBlock)_window.FindName("RecoveryNotice");
+            notice.Visibility = Visibility.Visible;
+            notice.Text = _failure.Message;
+            var retry = (Button)_window.FindName("RetryButton");
+            retry.Visibility = Visibility.Visible;
+            _okButton.IsDefault = false;
+            retry.IsDefault = true;
+            retry.Click += (s, e) => { RetryRequested = true; _window.Close(); };
+
+            if (_failure.InvalidContents == null)
+            {
+                ((Grid)_window.FindName("SettingsForm")).Visibility = Visibility.Collapsed;
+                _okButton.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _saveFolderTextBox.Clear();
+            _okButton.Style = _cancelButton.Style;
+            _okButton.Content = "退避して保存";
+            notice.Text += "\n設定を直したら「再読み込み」を押してください。\n\n" +
+                "作り直す場合は保存先と JPEG 品質を指定してください。元の設定は同じフォルダに .bak で残し、その他の項目は初期値に戻します。";
         }
 
         private void BrowseFolderButton_Click(object sender, RoutedEventArgs e)
@@ -101,6 +136,7 @@ namespace PowerShot.Controllers
 
         private void OkButton_Click(object sender, RoutedEventArgs e)
         {
+            if (_failure != null && _failure.InvalidContents == null) return;
             string folder = _saveFolderTextBox.Text.Trim();
             try
             {
@@ -114,7 +150,16 @@ namespace PowerShot.Controllers
             }
 
             var candidate = _settings.WithSaveOptions(folder, (int)_jpegQualitySlider.Value);
-            string error = SettingsManager.Save(_settingsPath, candidate);
+            string error = null;
+            if (_failure == null)
+            {
+                error = SettingsManager.Save(_settingsPath, candidate);
+            }
+            else
+            {
+                try { BackupPath = SettingsManager.Recover(_settingsPath, candidate, _failure.InvalidContents); }
+                catch (Exception ex) { error = SettingsLoadException.Describe(ex); }
+            }
             if (error != null)
             {
                 ShowError("設定を保存できませんでした。もう一度お試しください。\n" + error);

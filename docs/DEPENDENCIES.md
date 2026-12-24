@@ -98,7 +98,7 @@ graph TD
 | `CropController.cs` | プレビュー画像上のトリミング範囲選択ロジック | - |
 | `OverlayController.cs` | テキスト・システム情報の重畳設定管理 | `ComboBoxHelper` |
 | `FileNameComposer.cs` | 保存ファイル名の自動生成・連番管理 | `SequenceManager`, `FileManager` |
-| `SettingsWindowController.cs` | 保存先の検証と設定の反映 | `AppSettings`, `SettingsManager` |
+| `SettingsWindowController.cs` | 保存先の検証、設定の反映、起動時の再読み込みと復旧 | `AppSettings`, `SettingsManager` |
 | `PreviewLauncher.cs` | 既存ファイルのプレビュー表示 | `XamlLoader` |
 
 ### 2.4 ユーティリティ & モデル
@@ -113,7 +113,7 @@ graph TD
 | `AnnotationRenderer.cs` | プレビュー、コピー、保存用の画像への注釈の描画 | `Annotation`, `System.Drawing` |
 | `XamlLoader.cs` | ランタイムでの XAML ファイル読み込み | `PresentationFramework` |
 | `ComboBoxHelper.cs` | ComboBox の Tag ベース選択ヘルパー | - |
-| `SettingsManager.cs` | 保存先のパス解決、書き込みの確認、`settings.json` の読み書き | `AppSettings`, `DataContractJsonSerializer` |
+| `SettingsManager.cs` | 保存先の検証、`settings.json` の読み書き、復旧時の退避 | `AppSettings`, `DataContractJsonSerializer`, `JsonReaderWriterFactory`, `System.Xml` |
 | `AppSettings.cs` | `settings.json` のデータ構造定義 | `System.Runtime.Serialization` |
 | `SessionState.cs` | 前回のディレクトリ、現在の連番など実行時状態の保持 | - |
 | `ExplorerItem.cs` | 一覧の表示情報と選択時からの変更の照合 | `FileSystemInfo`, `IconHelper`, `NativeMethods` |
@@ -122,5 +122,5 @@ graph TD
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
 | `powershot-viewer.bat` | ビューワー起動バッチ | `Viewer.ps1` |
-| `Viewer.ps1` | ビューワー生成エンジンの起動 | `ViewerController.cs`, `ViewerModels.cs`, `AppSettings.cs`, `SettingsManager.cs` |
+| `Viewer.ps1` | 単独ビューアの起動、設定の再読み込みとエラー表示 | `ViewerController.cs`, `ViewerModels.cs`, `AppSettings.cs`, `SettingsManager.cs`, `System.Windows.Forms` |
 | `ViewerController.cs` | 保存先を走査し、画像一覧を HTML に書き出して既定のブラウザで開く | `viewer_template.html`, `ViewerModels.cs`, `AppSettings`, `SettingsManager` |

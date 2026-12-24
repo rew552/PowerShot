@@ -10,20 +10,17 @@ namespace PowerShot.Controllers
 {
     public static class ViewerController
     {
-        public static void Run(string projectDir)
+        public static void Run(string projectDir, bool requireExisting = false)
         {
-            try
-            {
-                string srcDir = Path.Combine(projectDir, "src");
-                string settingsPath = Path.Combine(srcDir, "settings.json");
-                
-                var settings = File.Exists(settingsPath) ? SettingsManager.Load(settingsPath) : AppSettings.Default();
-                OpenPage(BuildPage(srcDir, settings.SaveFolder));
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("Error generating viewer: " + ex.Message);
-            }
+            OpenPage(BuildStandalonePage(projectDir, requireExisting));
+        }
+
+        internal static string BuildStandalonePage(string projectDir, bool requireExisting = false)
+        {
+            string srcDir = Path.Combine(projectDir, "src");
+            var settings = SettingsManager.Load(Path.Combine(srcDir, "settings.json"),
+                requireExisting ? MissingSettings.ReportError : MissingSettings.UseDefaults);
+            return BuildPage(srcDir, settings.SaveFolder);
         }
 
         // Shared by the standalone launcher and the tray. The tray scans on a worker thread.
