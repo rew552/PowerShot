@@ -21,7 +21,7 @@ namespace PowerShot.App
             if (!createdNew)
             {
                 MessageBox.Show(
-                    "PowerShot はすでに起動しています。\nタスクバーまたはシステムトレイを確認してください。",
+                    "PowerShot はすでに起動しています。\nタスクトレイのアイコンを右クリックしてください。",
                     "PowerShot", MessageBoxButton.OK, MessageBoxImage.Information);
                 mutex.Dispose();
                 return;
@@ -64,21 +64,23 @@ namespace PowerShot.App
                 }
             }
 
-            PrintWelcomeMessage();
-            var watcher = new ClipboardWatcher(scriptPath, settings, _session);
-            watcher.Start();
-
-            Console.CancelKeyPress += (sender, e) =>
+            using (var watcher = new ClipboardWatcher(scriptPath, settings, _session))
+            using (var tray = new TrayIcon(watcher, () => ViewerController.BuildPage(scriptPath, settings.SaveFolder),
+                ViewerController.OpenPage, () => RequestExit(app, watcher)))
             {
-                e.Cancel = true;
-                watcher.Dispose();
-                Environment.Exit(0);
-            };
+                watcher.Start();
+                tray.Notification.Visible = true;
 
-            app.Run();
-
-            watcher.Dispose();
-            Console.WriteLine("\nPowerShotを終了しました。");
+                // A direct PowerShell launch may still have a console. Shut down on the UI thread.
+                ConsoleCancelEventHandler cancel = (sender, e) =>
+                {
+                    e.Cancel = true;
+                    app.Dispatcher.BeginInvoke(new Action(() => RequestExit(app, watcher)));
+                };
+                Console.CancelKeyPress += cancel;
+                try { app.Run(); }
+                finally { Console.CancelKeyPress -= cancel; }
+            }
         }
 
         private static void ConfigureDpiAwareness()
@@ -97,32 +99,14 @@ namespace PowerShot.App
             }
         }
 
-        private static void PrintWelcomeMessage()
+        private static void RequestExit(Application app, ClipboardWatcher watcher)
         {
-            Console.WriteLine();
-            Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.WriteLine("           ____                          _____ __          __ ");
-            Console.WriteLine("          / __ \\____ _      _____  _____/ ___// /_  ____  / /_");
-            Console.WriteLine("         / /_/ / __ \\ | /| / / _ \\/ ___/\\__ \\/ __ \\/ __ \\/ __/");
-            Console.WriteLine("        / ____/ /_/ / |/ |/ /  __/ /   ___/ / / / / /_/ / /_  ");
-            Console.WriteLine("       /_/    \\____/|__/|__/\\___/_/   /____/_/ /_/\\____/\\__/  ");
-            Console.WriteLine();
-            Console.ResetColor();
+            if (watcher.IsEditing && MessageBox.Show(
+                "画像を編集中です。保存せずに PowerShot を終了しますか？", "PowerShot",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
 
-            Console.WriteLine("  Version: 3.3");
-            Console.WriteLine("  ---------------------------------------------------------------------");
-            Console.WriteLine("  クリップボードの監視を開始しました。");
-            Console.WriteLine("  スクリーンショットを取得するとUIが起動し、プレビューおよび保存・編集が可能です。");
-            Console.WriteLine("  終了するにはこのウィンドウを閉じてください。");
-            Console.WriteLine("");
-            Console.WriteLine("  [Tips] スクリーンショット:");
-            Console.WriteLine("   ・[Win] + [Shift] + [S]   : 範囲を指定してキャプチャ");
-            Console.WriteLine("   ・[Alt] + [PrintScreen]   : アクティブウィンドウをキャプチャ");
-            Console.WriteLine("   ・[Shift] + [PrintScreen] : アクティブモニターをキャプチャ（独自実装）");
-            Console.WriteLine("   ・[PrintScreen]           : 画面全体をキャプチャ");
-            Console.WriteLine("     (※PrintScreenで範囲指定になる場合がある。その場合はCtrl + PrintScreen)");
-            Console.WriteLine("  ---------------------------------------------------------------------");
-            Console.WriteLine();
+            app.Shutdown();
         }
     }
 }
