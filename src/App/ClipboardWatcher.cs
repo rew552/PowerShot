@@ -2,11 +2,8 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Interop;
-using System.Windows.Markup;
 using System.Windows.Media.Imaging;
 using PowerShot.Models;
 using PowerShot.Utils;
@@ -22,7 +19,7 @@ namespace PowerShot.App
         private HwndSource _hwndSource;
         private bool _hotkeyRegistered;
 
-        private string _lastImageHash;
+        private uint _lastClipboardSequence;
         private bool _isWindowOpen;
 
         private AppSettings _settings;
@@ -124,48 +121,16 @@ namespace PowerShot.App
 
         private void ProcessClipboard()
         {
-            if (_isWindowOpen) return;
-
             try
             {
-                var dataObj = System.Windows.Clipboard.GetDataObject();
-                if (dataObj == null) return;
-
-                // --- Excel filter: if clipboard contains Excel-specific formats, ignore entirely ---
-                var formats = dataObj.GetFormats();
-                if (formats != null && Array.Exists(formats, fmt => fmt.IndexOf("XML Spreadsheet", StringComparison.OrdinalIgnoreCase) >= 0))
-                {
-                    return; // Excel cell copy detected — ignore
-                }
-
-                // Check for image data
-                if (!System.Windows.Clipboard.ContainsImage()) return;
-
-                var bitmapSource = System.Windows.Clipboard.GetImage();
+                DateTime capturedAt = DateTime.Now;
+                var bitmapSource = ReadNewImage(NativeMethods.GetClipboardSequenceNumber(), Clipboard.GetDataObject);
                 if (bitmapSource == null) return;
 
-                // Convert to System.Drawing.Bitmap for processing
                 Bitmap bitmap = BitmapSourceToBitmap(bitmapSource);
                 if (bitmap == null) return;
 
-                // --- Small image filter ---
-                if (bitmap.Width < 20 && bitmap.Height < 20)
-                {
-                    bitmap.Dispose();
-                    return;
-                }
-
-                // --- Duplicate hash check ---
-                string hash = ComputeImageHash(bitmap);
-                if (hash == _lastImageHash)
-                {
-                    bitmap.Dispose();
-                    return;
-                }
-                _lastImageHash = hash;
-
-                // Fire event to show UI
-                ShowMainWindow(bitmap);
+                ShowMainWindow(bitmap, capturedAt);
             }
             catch (Exception ex)
             {
@@ -173,7 +138,26 @@ namespace PowerShot.App
             }
         }
 
-        private void ShowMainWindow(Bitmap bitmap)
+        internal BitmapSource ReadNewImage(uint sequence, Func<IDataObject> getData)
+        {
+            // Re-copying the same pixels is a new action. Ignore only repeated notifications.
+            if (_isWindowOpen || (sequence != 0 && sequence == _lastClipboardSequence)) return null;
+
+            // Check the formats and read the image from the same clipboard data object.
+            IDataObject data = getData();
+            if (data == null || !data.GetDataPresent(DataFormats.Bitmap)) return null;
+            string[] formats = data.GetFormats();
+            if (formats != null && Array.Exists(formats,
+                fmt => fmt.IndexOf("XML Spreadsheet", StringComparison.OrdinalIgnoreCase) >= 0))
+                return null;
+
+            var source = data.GetData(DataFormats.Bitmap) as BitmapSource;
+            if (source == null || (source.PixelWidth < 20 && source.PixelHeight < 20)) return null;
+            _lastClipboardSequence = sequence;
+            return source;
+        }
+
+        private void ShowMainWindow(Bitmap bitmap, DateTime capturedAt)
         {
             _isWindowOpen = true;
 
@@ -181,23 +165,17 @@ namespace PowerShot.App
             {
                 Window mainWindow = XamlLoader.LoadWindow(_scriptPath, "MainWindow");
                 if (mainWindow == null)
-                {
-                    MessageBox.Show("MainWindow.xaml が見つかりません。",
-                        "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
-                }
+                    throw new FileNotFoundException("MainWindow.xaml が見つかりません。");
 
-                var controller = new MainWindowController(mainWindow, bitmap, _scriptPath, _settings, _session);
+                new MainWindowController(mainWindow, bitmap, _scriptPath, _settings, _session, capturedAt);
 
                 mainWindow.Closed += (s, e) =>
                 {
+                    // Normal mode ignores copies made during editing, including queued notifications.
+                    // Never clear the clipboard: it may now belong to another application.
+                    _lastClipboardSequence = NativeMethods.GetClipboardSequenceNumber();
                     _isWindowOpen = false;
-                    // Clear clipboard after save to avoid re-triggering
-                    if (controller.Saved)
-                    {
-                        try { System.Windows.Clipboard.Clear(); } catch (Exception ex) { Console.WriteLine("  [Error] クリップボードのクリアに失敗しました: " + ex.Message); }
-                        _lastImageHash = null;
-                    }
+                    bitmap.Dispose();
                 };
 
                 mainWindow.Show();
@@ -205,37 +183,16 @@ namespace PowerShot.App
             catch (Exception ex)
             {
                 _isWindowOpen = false;
+                bitmap.Dispose();
                 MessageBox.Show(
                     string.Format("UIの表示に失敗しました:\n{0}", ex.Message),
                     "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
-        private static string ComputeImageHash(Bitmap bitmap)
-        {
-            var bmpData = bitmap.LockBits(
-                new Rectangle(0, 0, bitmap.Width, bitmap.Height),
-                ImageLockMode.ReadOnly,
-                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            try
-            {
-                using (var sha256 = SHA256.Create())
-                {
-                    int size = bmpData.Stride * bmpData.Height;
-                    byte[] data = new byte[size];
-                    Marshal.Copy(bmpData.Scan0, data, 0, size);
-                    byte[] hashBytes = sha256.ComputeHash(data);
-                    return BitConverter.ToString(hashBytes).Replace("-", "");
-                }
-            }
-            finally
-            {
-                bitmap.UnlockBits(bmpData);
-            }
-        }
-
         private static Bitmap BitmapSourceToBitmap(BitmapSource source)
         {
+            Bitmap bitmap = null;
             try
             {
                 int width = source.PixelWidth;
@@ -253,7 +210,7 @@ namespace PowerShot.App
                     converted = converter;
                 }
 
-                var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 var bmpData = bitmap.LockBits(
                     new Rectangle(0, 0, width, height),
                     ImageLockMode.WriteOnly,
@@ -271,6 +228,7 @@ namespace PowerShot.App
             }
             catch (Exception ex)
             {
+                if (bitmap != null) bitmap.Dispose();
                 Console.WriteLine("  [Error] Bitmap への変換に失敗しました: " + ex.Message);
                 return null;
             }

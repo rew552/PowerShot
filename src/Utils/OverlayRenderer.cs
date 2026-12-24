@@ -58,6 +58,8 @@ namespace PowerShot.Utils
             using (SolidBrush bgBrush = new SolidBrush(Color.FromArgb(160, 0, 0, 0)))
             using (SolidBrush textBrush = new SolidBrush(Color.White))
             {
+                // Clip the preview to the same edges as the cropped file.
+                g.SetClip(bounds);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 

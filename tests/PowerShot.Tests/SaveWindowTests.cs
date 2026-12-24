@@ -1,0 +1,478 @@
+using System.Drawing;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using PowerShot.Controllers;
+using PowerShot.Models;
+using PowerShot.Utils;
+using Xunit;
+
+namespace PowerShot.Tests
+{
+    public class SaveWindowTests : IDisposable
+    {
+        private static readonly DateTime CapturedAt = new DateTime(2026, 12, 20, 10, 11, 12);
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("PowerShot_");
+        private readonly AppSettings _settings = AppSettings.Default();
+        private readonly SessionState _session = new SessionState { LastFormat = "png" };
+
+        public SaveWindowTests()
+        {
+            _settings.SaveFolder = _root.CreateSubdirectory("保存 先").FullName;
+        }
+
+        public void Dispose() => _root.Delete(true);
+
+        private string Output(string name) => Path.Combine(_settings.SaveFolder, name);
+
+        private static void Save(Window window)
+        {
+            var button = (Button)window.FindName("SaveButton");
+            Assert.True(button.IsDefault);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        private void WithEditor(Action<Window, MainWindowController> check, int width = 480, int height = 240,
+            Action<Bitmap> prepare = null)
+        {
+            WpfTest.Run(() =>
+            {
+                using var capture = new Bitmap(width, height);
+                using (var graphics = Graphics.FromImage(capture)) graphics.Clear(Color.White);
+                prepare?.Invoke(capture);
+                var window = XamlLoader.LoadWindow(AppContext.BaseDirectory, "MainWindow");
+                var editor = new MainWindowController(window, capture, _root.FullName, _settings, _session, CapturedAt);
+                try { check(window, editor); }
+                finally { if (!editor.Saved) window.Close(); }
+            });
+        }
+
+        [Theory]
+        [InlineData("png", "")]
+        [InlineData("jpg", "確認")]
+        public void Save_UsesCaptureTimeAndShowsAvailableSuffixBeforeSaving(string format, string prefix)
+        {
+            _session.LastFormat = format;
+            _session.LastPrefix = prefix;
+            _session.LastSequenceDigits = prefix == "" ? 3 : -1;
+            string stem = (prefix == "" ? "SS" : prefix) + "_20261220_101112";
+            File.WriteAllText(Output(stem + "." + format), "first");
+            File.WriteAllText(Output(stem + "_02." + format), "second");
+
+            WithEditor((window, editor) =>
+            {
+                var preview = (TextBlock)window.FindName("FileNamePreview");
+                string expected = stem + "_03." + format;
+                Assert.Equal(expected, preview.Text);
+                Save(window);
+                Assert.True(editor.Saved);
+                using var saved = new Bitmap(Output(expected));
+                Assert.Equal(480, saved.Width);
+                Assert.Equal("first", File.ReadAllText(Output(stem + "." + format)));
+                Assert.Equal("second", File.ReadAllText(Output(stem + "_02." + format)));
+            });
+        }
+
+        [Fact]
+        public void SavingImmediatelyAfterTypingIncludesNewTextWithoutManualPreview()
+        {
+            _settings.OverlayEnabled = true;
+            _settings.OverlayTextPosition = "BottomRight";
+            WithEditor((window, editor) =>
+            {
+                ((TextBox)window.FindName("OverlayTextBox")).Text = "撮影完了";
+                Save(window);
+
+                Assert.True(editor.Saved);
+                using var saved = new Bitmap(Output("SS_20261220_101112.png"));
+                Assert.True(saved.GetPixel(470, 230).R < 200);
+                Assert.Equal(Color.White.ToArgb(), saved.GetPixel(10, 10).ToArgb());
+                Assert.Equal("撮影完了", _settings.OverlayText);
+            });
+        }
+
+        private static void AssertCrop(Window window, int x, int y, int width, int height)
+        {
+            var rect = (System.Windows.Shapes.Rectangle)window.FindName("CropSelectionRect");
+            Assert.Equal(x, Canvas.GetLeft(rect));
+            Assert.Equal(y, Canvas.GetTop(rect));
+            Assert.Equal(width, rect.Width);
+            Assert.Equal(height, rect.Height);
+            Assert.Equal(x.ToString(), ((TextBox)window.FindName("CropXTextBox")).Text);
+            Assert.Equal(y.ToString(), ((TextBox)window.FindName("CropYTextBox")).Text);
+            Assert.Equal(width.ToString(), ((TextBox)window.FindName("CropWidthTextBox")).Text);
+            Assert.Equal(height.ToString(), ((TextBox)window.FindName("CropHeightTextBox")).Text);
+        }
+
+        [Theory]
+        [InlineData(480, 240, 0, 0, 0, 0, 0, 0, 480, 240)]
+        [InlineData(480, 240, 3500, 1900, 300, 200, 0, 0, 480, 240)]
+        [InlineData(480, 240, 350, 190, 300, 200, 350, 190, 130, 50)]
+        [InlineData(8, 80, 0, 12, 72, 35, 0, 12, 8, 35)]
+        [InlineData(80, 8, 12, 0, 35, 72, 12, 0, 35, 8)]
+        public void RestoredCrop_MatchesFrameFieldsAndSavedPixels(int imageWidth, int imageHeight,
+            int oldX, int oldY, int oldWidth, int oldHeight, int x, int y, int w, int h)
+        {
+            _settings.CropEnabled = true;
+            _settings.CropX = oldX;
+            _settings.CropY = oldY;
+            _settings.CropWidth = oldWidth;
+            _settings.CropHeight = oldHeight;
+            WithEditor((window, editor) =>
+            {
+                AssertCrop(window, x, y, w, h);
+                Save(window);
+                Assert.True(editor.Saved);
+                using var saved = new Bitmap(Output("SS_20261220_101112.png"));
+                Assert.Equal(w, saved.Width);
+                Assert.Equal(h, saved.Height);
+                Assert.Equal(Color.Red.ToArgb(), saved.GetPixel(0, 0).ToArgb());
+                Assert.Equal(Color.Blue.ToArgb(), saved.GetPixel(w - 1, 0).ToArgb());
+                Assert.Equal(Color.Lime.ToArgb(), saved.GetPixel(0, h - 1).ToArgb());
+                Assert.Equal(Color.Black.ToArgb(), saved.GetPixel(w - 1, h - 1).ToArgb());
+            }, imageWidth, imageHeight, bitmap =>
+            {
+                bitmap.SetPixel(x, y, Color.Red);
+                bitmap.SetPixel(x + w - 1, y, Color.Blue);
+                bitmap.SetPixel(x, y + h - 1, Color.Lime);
+                bitmap.SetPixel(x + w - 1, y + h - 1, Color.Black);
+            });
+        }
+
+        [Fact]
+        public void OpeningASmallerImageKeepsTheLastExplicitCropForTheNextLargeImage()
+        {
+            _settings.CropEnabled = true;
+            WithEditor((window, _) =>
+            {
+                ((TextBox)window.FindName("CropXTextBox")).Text = "3500";
+                ((TextBox)window.FindName("CropYTextBox")).Text = "1900";
+                ((TextBox)window.FindName("CropWidthTextBox")).Text = "300";
+                ((TextBox)window.FindName("CropHeightTextBox")).Text = "200";
+                AssertCrop(window, 3500, 1900, 300, 200);
+            }, 3840, 2160);
+            WithEditor((window, _) => AssertCrop(window, 0, 0, 480, 240));
+            WithEditor((window, _) => AssertCrop(window, 3500, 1900, 300, 200), 3840, 2160);
+        }
+
+        [Fact]
+        public void ResetClearsTheOldCropAcrossImageSizes()
+        {
+            _settings.CropEnabled = true;
+            _settings.CropWidth = 120;
+            _settings.CropHeight = 150;
+            WithEditor((window, _) =>
+            {
+                AssertCrop(window, 0, 0, 120, 150);
+                ((Button)window.FindName("ResetCropButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                AssertCrop(window, 0, 0, 480, 240);
+            });
+            WithEditor((window, _) => AssertCrop(window, 0, 0, 800, 600), 800, 600);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ManualCrop_ClampsFieldsAndOnlyAppliesWhenEnabled(bool enabled)
+        {
+            WithEditor((window, editor) =>
+            {
+                var toggle = (CheckBox)window.FindName("CropEnableCheckBox");
+                var canvas = (Canvas)window.FindName("CropCanvas");
+                Assert.Equal(Visibility.Collapsed, canvas.Visibility);
+                toggle.IsChecked = true;
+                Assert.Equal(Visibility.Visible, canvas.Visibility);
+                ((TextBox)window.FindName("CropXTextBox")).Text = "-8";
+                ((TextBox)window.FindName("CropYTextBox")).Text = "250";
+                ((TextBox)window.FindName("CropWidthTextBox")).Text = "120";
+                ((TextBox)window.FindName("CropHeightTextBox")).Text = "999";
+                AssertCrop(window, 0, 230, 120, 10);
+                toggle.IsChecked = false;
+                Assert.Equal(Visibility.Collapsed, canvas.Visibility);
+                toggle.IsChecked = enabled;
+                AssertCrop(window, 0, 230, 120, 10);
+                if (enabled) ((TextBox)window.FindName("CropWidthTextBox")).Text = "99999999999999";
+                Save(window);
+                Assert.True(editor.Saved);
+                AssertCrop(window, 0, 230, 120, 10);
+                using var saved = new Bitmap(Output("SS_20261220_101112.png"));
+                Assert.Equal(enabled ? 120 : 480, saved.Width);
+                Assert.Equal(enabled ? 10 : 240, saved.Height);
+            });
+        }
+
+        [Fact]
+        public void CropCanvasStaysAlignedWithPreviewAndLeavesRoomForEditor()
+        {
+            _settings.CropEnabled = true;
+            WithEditor((window, _) =>
+            {
+                var surface = (FrameworkElement)window.Content;
+                var preview = (System.Windows.Controls.Image)window.FindName("PreviewImage");
+                var canvas = (Canvas)window.FindName("CropCanvas");
+                var frame = (System.Windows.Shapes.Rectangle)window.FindName("CropSelectionRect");
+                var tabs = (TabControl)window.FindName("EditorTabs");
+                tabs.SelectedIndex = 2;
+                foreach (var size in new[] { new System.Windows.Size(1100, 650),
+                    new System.Windows.Size(window.MinWidth, window.MinHeight) })
+                {
+                    surface.Measure(size);
+                    surface.Arrange(new Rect(size));
+                    surface.UpdateLayout();
+                    Rect OnScreen(FrameworkElement control) => control.TransformToAncestor(surface)
+                        .TransformBounds(new Rect(control.RenderSize));
+                    Rect image = OnScreen(preview);
+                    Rect tools = OnScreen(tabs);
+                    Assert.True(image.Width > 0 && image.Right <= tools.Left);
+                    Assert.Equal(image, OnScreen(canvas));
+                    Assert.Equal(1.5, frame.StrokeThickness * image.Width / canvas.Width, 5);
+                    Assert.True(tools.Right <= size.Width);
+                }
+            }, 1920, 1080);
+        }
+
+        [Fact]
+        public void ChangingOnlyTheCropReusesThePlainPreview()
+        {
+            WithEditor((window, _) =>
+            {
+                var preview = (System.Windows.Controls.Image)window.FindName("PreviewImage");
+                var original = preview.Source;
+                Assert.NotNull(original);
+                var toggle = (CheckBox)window.FindName("CropEnableCheckBox");
+                toggle.IsChecked = true;
+                Assert.Same(original, preview.Source);
+                ((TextBox)window.FindName("CropWidthTextBox")).Text = "190";
+                toggle.IsChecked = false;
+                Assert.Same(original, preview.Source);
+                var overlay = (CheckBox)window.FindName("OverlayEnableCheckBox");
+                var redraw = (Button)window.FindName("UpdatePreviewButton");
+                ((TextBox)window.FindName("OverlayTextBox")).Text = "test";
+                overlay.IsChecked = true;
+                redraw.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var captioned = preview.Source;
+                Assert.NotSame(original, captioned);
+                overlay.IsChecked = false;
+                redraw.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.NotSame(captioned, preview.Source);
+                var plain = preview.Source;
+                toggle.IsChecked = true;
+                Assert.Same(plain, preview.Source);
+            });
+        }
+
+        [Fact]
+        public void LongOverlayIsClippedToTheSameCropInPreviewAndOnDisk()
+        {
+            _settings.OverlayEnabled = true;
+            _settings.OverlayText = "This caption is longer than the selected area";
+            _settings.CropEnabled = true;
+            _settings.CropX = 40;
+            _settings.CropY = 50;
+            _settings.CropWidth = 60;
+            _settings.CropHeight = 20;
+            WithEditor((window, editor) =>
+            {
+                var preview = (BitmapSource)((System.Windows.Controls.Image)window.FindName("PreviewImage")).Source;
+                byte RedAt(int x, int y)
+                {
+                    var pixel = new byte[4];
+                    preview.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+                    return pixel[2];
+                }
+                Assert.True(RedAt(50, 60) < 200);
+                Assert.Equal(255, RedAt(100, 60));
+                Assert.Equal(255, RedAt(50, 70));
+                Save(window);
+                Assert.True(editor.Saved);
+                using var saved = new Bitmap(Output("SS_20261220_101112.png"));
+                Assert.Equal(RedAt(50, 60), saved.GetPixel(10, 10).R);
+                Assert.Equal(RedAt(99, 69), saved.GetPixel(59, 19).R);
+            });
+        }
+
+        [Fact]
+        public void SavingCroppedImageUsesTheNewTextRelativeToTheCrop()
+        {
+            _settings.CropEnabled = true;
+            _settings.CropX = 150;
+            _settings.CropY = 75;
+            _settings.CropWidth = 190;
+            _settings.CropHeight = 90;
+            _settings.OverlayEnabled = true;
+            WithEditor((window, editor) =>
+            {
+                ((TextBox)window.FindName("OverlayTextBox")).Text = "cropped";
+                Save(window);
+
+                Assert.True(editor.Saved);
+                using var saved = new Bitmap(Output("SS_20261220_101112.png"));
+                Assert.Equal(190, saved.Width);
+                Assert.Equal(90, saved.Height);
+                Assert.True(saved.GetPixel(10, 10).R < 200);
+                Assert.Equal(Color.White.ToArgb(), saved.GetPixel(180, 80).ToArgb());
+            });
+        }
+
+        [Fact]
+        public void ClearingOverlayTextAndDisablingSystemInfoTakesEffectBeforeRedraw()
+        {
+            _settings.OverlayEnabled = true;
+            _settings.OverlayText = "remove me";
+            WithEditor((window, editor) =>
+            {
+                var system = (CheckBox)window.FindName("EmbedSysInfoCheckBox");
+                system.IsChecked = true;
+                system.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                system.IsChecked = false;
+                system.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                ((TextBox)window.FindName("OverlayTextBox")).Clear();
+                Save(window);
+
+                Assert.True(editor.Saved);
+                using var saved = new Bitmap(Output("SS_20261220_101112.png"));
+                Assert.Equal(Color.White.ToArgb(), saved.GetPixel(10, 10).ToArgb());
+                Assert.False(_settings.EmbedSysInfo);
+                Assert.Equal("", _settings.OverlayText);
+            });
+        }
+
+        [Fact]
+        public void NameConflictShowsTheLatestOverlayEvenBeforeThePreviewTimerFires()
+        {
+            _settings.OverlayEnabled = true;
+            _settings.OverlayText = "old text";
+            WithEditor((window, editor) =>
+            {
+                var preview = (System.Windows.Controls.Image)window.FindName("PreviewImage");
+                var original = preview.Source;
+                File.WriteAllText(Output("SS_20261220_101112.png"), "do not replace");
+                ((TextBox)window.FindName("OverlayTextBox")).Clear();
+                Save(window);
+
+                Assert.False(editor.Saved);
+                Assert.NotSame(original, preview.Source);
+                var pixel = new byte[4];
+                ((BitmapSource)preview.Source).CopyPixels(new Int32Rect(10, 10, 1, 1), pixel, 4, 0);
+                Assert.Equal(255, pixel[2]);
+            });
+        }
+
+        [Fact]
+        public void PreviewAutomaticallyRendersLatestTextAndPosition()
+        {
+            _settings.OverlayEnabled = true;
+            WithEditor((window, editor) =>
+            {
+                var preview = (System.Windows.Controls.Image)window.FindName("PreviewImage");
+                var original = preview.Source;
+                var text = (TextBox)window.FindName("OverlayTextBox");
+                text.Text = "initial";
+                ((ComboBox)window.FindName("OverlayTextPositionComboBox")).SelectedIndex = 3;
+                text.Text = "final";
+                Assert.Same(original, preview.Source);
+
+                var frame = new DispatcherFrame();
+                var timeout = DateTime.UtcNow.AddSeconds(3);
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
+                timer.Tick += (_, _) =>
+                {
+                    if (preview.Source != original || DateTime.UtcNow >= timeout) frame.Continue = false;
+                };
+                timer.Start();
+                try { Dispatcher.PushFrame(frame); }
+                finally { timer.Stop(); }
+
+                Assert.NotSame(original, preview.Source);
+                var pixel = new byte[4];
+                ((BitmapSource)preview.Source).CopyPixels(new Int32Rect(470, 230, 1, 1), pixel, 4, 0);
+                Assert.True(pixel[2] < 200);
+                Assert.Equal("final", _settings.OverlayText);
+                Assert.Equal("BottomRight", _settings.OverlayTextPosition);
+            });
+        }
+
+        [Fact]
+        public void ChangingFormatAndPrefixKeepsCaptureTimeAndRechecksTheDestination()
+        {
+            File.WriteAllText(Output("SS_20261220_101112.jpg"), "taken");
+            WithEditor((window, editor) =>
+            {
+                var preview = (TextBlock)window.FindName("FileNamePreview");
+                Assert.Equal("SS_20261220_101112.png", preview.Text);
+                ((ComboBox)window.FindName("FormatComboBox")).SelectedIndex = 0;
+                Assert.Equal("SS_20261220_101112_02.jpg", preview.Text);
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "修正";
+                ((ComboBox)window.FindName("DigitsComboBox")).SelectedIndex = 6;
+                Assert.Equal("修正_20261220_101112.jpg", preview.Text);
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.True(File.Exists(Output(preview.Text)));
+            });
+        }
+
+        [Theory]
+        [InlineData("png")]
+        [InlineData("jpg")]
+        public void Save_FileAppearedAfterPreviewRequiresSecondSave(string format)
+        {
+            _session.LastFormat = format;
+            WithEditor((window, editor) =>
+            {
+                var preview = (TextBlock)window.FindName("FileNamePreview");
+                var message = (TextBlock)window.FindName("NameConflictMessage");
+                string original = Output(preview.Text);
+                File.WriteAllText(original, "from another program");
+                ((TabControl)window.FindName("EditorTabs")).SelectedIndex = 1;
+                Save(window);
+
+                Assert.False(editor.Saved);
+                Assert.Equal(0, ((TabControl)window.FindName("EditorTabs")).SelectedIndex);
+                Assert.Equal(Visibility.Visible, message.Visibility);
+                Assert.Equal("SS_20261220_101112_02." + format, preview.Text);
+                Assert.False(File.Exists(Output(preview.Text)));
+
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.True(File.Exists(Output(preview.Text)));
+                Assert.Equal("from another program", File.ReadAllText(original));
+            });
+        }
+
+        [Theory]
+        [InlineData("png")]
+        [InlineData("jpg")]
+        public void ManuallyEnteredDuplicateNumberShowsNextFreeNumberAndAllowsEditing(string format)
+        {
+            _session.LastPrefix = "手順";
+            _session.LastFormat = format;
+            File.WriteAllText(Output("手順_007." + format), "original");
+            Directory.CreateDirectory(Output("手順_008." + format));
+
+            WithEditor((window, editor) =>
+            {
+                var sequence = (TextBox)window.FindName("SequenceTextBox");
+                var preview = (TextBlock)window.FindName("FileNamePreview");
+                var message = (TextBlock)window.FindName("NameConflictMessage");
+                sequence.Text = "007";
+                Assert.Equal("手順_007." + format, preview.Text);
+                Save(window);
+
+                Assert.False(editor.Saved);
+                Assert.Equal("009", sequence.Text);
+                Assert.Equal("手順_009." + format, preview.Text);
+                Assert.Equal(Visibility.Visible, message.Visibility);
+                Assert.False(File.Exists(Output(preview.Text)));
+
+                sequence.Text = "012";
+                Assert.Equal(Visibility.Collapsed, message.Visibility);
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.True(File.Exists(Output("手順_012." + format)));
+                Assert.Equal("original", File.ReadAllText(Output("手順_007." + format)));
+            });
+        }
+    }
+}

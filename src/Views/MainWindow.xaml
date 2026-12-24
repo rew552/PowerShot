@@ -410,7 +410,7 @@
                 </Grid.Resources>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="65*"/>
-                    <ColumnDefinition Width="35*" MinWidth="260"/>
+                    <ColumnDefinition Width="35*" MinWidth="290"/>
                 </Grid.ColumnDefinitions>
         
                 <!-- ===== LEFT COLUMN: Image Preview ===== -->
@@ -422,21 +422,24 @@
                         BorderThickness="1"
                         CornerRadius="4"
                         Margin="0,0,8,0">
-                    <Viewbox Stretch="Uniform">
-                        <Grid>
-                            <Image x:Name="PreviewImage" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <!-- Background="#01000000" is almost transparent but catches mouse events -->
-                            <Canvas x:Name="CropCanvas" Background="#01000000" Visibility="Collapsed">
-                                <Rectangle x:Name="CropSelectionRect" 
-                                           Stroke="DeepSkyBlue" StrokeThickness="2" StrokeDashArray="4 4" 
-                                           Fill="#33007ACC" Visibility="Collapsed"/>
-                            </Canvas>
-                        </Grid>
-                    </Viewbox>
+                    <!-- Fit the preview to the space left after the editor has been measured. -->
+                    <Canvas x:Name="PreviewHost">
+                        <Viewbox Stretch="Uniform" Width="{Binding ActualWidth, ElementName=PreviewHost}"
+                                 Height="{Binding ActualHeight, ElementName=PreviewHost}">
+                            <Grid>
+                                <Image x:Name="PreviewImage" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <Canvas x:Name="CropCanvas" Background="Transparent" Focusable="True"
+                                        FocusVisualStyle="{x:Null}" Visibility="Collapsed">
+                                    <Rectangle x:Name="CropSelectionRect" Stroke="#38BDF8" StrokeThickness="1.5"
+                                               IsHitTestVisible="False" Visibility="Collapsed"/>
+                                </Canvas>
+                            </Grid>
+                        </Viewbox>
+                    </Canvas>
                 </Border>
         
                 <!-- ===== RIGHT COLUMN: Explorer + Form ===== -->
-                <TabControl Grid.Column="1" Style="{StaticResource DarkTabControl}" Margin="8,4,0,0">
+                <TabControl x:Name="EditorTabs" Grid.Column="1" Style="{StaticResource DarkTabControl}" Margin="8,4,0,0">
                     <TabItem Header="💾 保存" Style="{StaticResource DarkTabItem}">
                         <Grid Margin="0,8,0,0" Grid.IsSharedSizeScope="True">
                     <Grid.RowDefinitions>
@@ -610,6 +613,7 @@
                                     Padding="8,5"
                                     Margin="0,0,0,10">
                                 <TextBlock x:Name="FileNamePreview"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                                            Foreground="#569CD6"
                                            FontFamily="Consolas, Yu Gothic UI"
                                            FontSize="{StaticResource FontSizeSmall}"
@@ -617,6 +621,11 @@
                                            Text="ファイル名プレビュー"/>
                             </Border>
         
+                            <TextBlock x:Name="NameConflictMessage"
+                                       Visibility="Collapsed" Foreground="#F4C374"
+                                       TextWrapping="Wrap" Margin="0,0,0,8"
+                                       Text="同名の項目があります。&#x0a;候補を確認し、もう一度保存してください。"/>
+
                             <!-- Save Button -->
                             <Button x:Name="SaveButton" 
                                     Style="{StaticResource PrimaryButton}" 
@@ -695,7 +704,8 @@
                                 <!-- Update Button -->
                                 <Button x:Name="UpdatePreviewButton" 
                                         Style="{StaticResource PrimaryButton}" 
-                                        Content="🔄 プレビューを更新" 
+                                        Content="🔄 今すぐプレビューを更新"
+                                        ToolTip="入力を止めると自動で更新されます。"
                                         Margin="0,0,0,10"
                                         Padding="0,10"
                                         FontSize="{StaticResource FontSizeBase}"
@@ -717,47 +727,42 @@
                                 <StackPanel x:Name="CropSettingsPanel" IsEnabled="{Binding ElementName=CropEnableCheckBox, Path=IsChecked}">
                                     <Border Background="#2D2D30" BorderBrush="#3F3F46" BorderThickness="1" CornerRadius="4" Padding="15" Margin="0,0,0,10">
                                         <StackPanel>
-                                            <TextBlock Text="切り抜き範囲 (プレビュー上でドラッグして指定可能)" Foreground="#AAAAAA" FontSize="{StaticResource FontSizeSmall}" FontWeight="SemiBold" Margin="0,0,0,12" TextWrapping="Wrap"/>
-                                            
-                                            <Grid Margin="0,0,0,8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="50"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="20"/>
-                                                    <ColumnDefinition Width="50"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                
-                                                <TextBlock Grid.Column="0" Text="X:" Style="{StaticResource FormLabel}"/>
-                                                <TextBox x:Name="CropXTextBox" Grid.Column="1" Style="{StaticResource DarkTextBox}"/>
-                                                
-                                                <TextBlock Grid.Column="3" Text="Y:" Style="{StaticResource FormLabel}"/>
-                                                <TextBox x:Name="CropYTextBox" Grid.Column="4" Style="{StaticResource DarkTextBox}"/>
-                                            </Grid>
-
+                                            <TextBlock Text="切り抜き範囲（元画像のピクセル）" Foreground="#D4D4D4" FontSize="{StaticResource FontSizeSmall}" FontWeight="SemiBold" Margin="0,0,0,12" TextWrapping="Wrap"/>
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="50"/>
+                                                    <ColumnDefinition Width="38"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="20"/>
-                                                    <ColumnDefinition Width="50"/>
+                                                    <ColumnDefinition Width="14"/>
+                                                    <ColumnDefinition Width="38"/>
                                                     <ColumnDefinition Width="*"/>
                                                 </Grid.ColumnDefinitions>
-                                                
-                                                <TextBlock Grid.Column="0" Text="幅:" Style="{StaticResource FormLabel}"/>
-                                                <TextBox x:Name="CropWidthTextBox" Grid.Column="1" Style="{StaticResource DarkTextBox}"/>
-                                                
-                                                <TextBlock Grid.Column="3" Text="高さ:" Style="{StaticResource FormLabel}"/>
-                                                <TextBox x:Name="CropHeightTextBox" Grid.Column="4" Style="{StaticResource DarkTextBox}"/>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="8"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+                                                <TextBlock Text="X" Style="{StaticResource FormLabel}"/>
+                                                <TextBox x:Name="CropXTextBox" Grid.Column="1" Style="{StaticResource DarkTextBox}"/>
+                                                <TextBlock Grid.Column="3" Text="Y" Style="{StaticResource FormLabel}"/>
+                                                <TextBox x:Name="CropYTextBox" Grid.Column="4" Style="{StaticResource DarkTextBox}"/>
+                                                <TextBlock Grid.Row="2" Text="幅" Style="{StaticResource FormLabel}"/>
+                                                <TextBox x:Name="CropWidthTextBox" Grid.Row="2" Grid.Column="1" Style="{StaticResource DarkTextBox}"/>
+                                                <TextBlock Grid.Row="2" Grid.Column="3" Text="高さ" Style="{StaticResource FormLabel}"/>
+                                                <TextBox x:Name="CropHeightTextBox" Grid.Row="2" Grid.Column="4" Style="{StaticResource DarkTextBox}"/>
                                             </Grid>
                                         </StackPanel>
                                     </Border>
-                                    
-                                    <Button x:Name="ResetCropButton" 
-                                            Style="{StaticResource SecondaryButton}" 
-                                            Content="範囲をリセット" 
-                                            Margin="0,0,0,10"
-                                            Padding="0,6"/>
+
+                                    <Button x:Name="ResetCropButton" Style="{StaticResource SecondaryButton}"
+                                            Content="範囲をリセット" Margin="0,0,0,10" Padding="0,6"/>
+                                    <TextBlock Foreground="#C8C8C8" FontSize="{StaticResource FontSizeSmall}" TextWrapping="Wrap" LineHeight="21" Margin="4,0">
+                                        プレビューをドラッグして範囲を選びます。<LineBreak/>
+                                        枠の内側で移動、辺や角でサイズ変更。<LineBreak/>
+                                        枠の外からドラッグすると選び直せます。
+                                    </TextBlock>
+                                    <TextBlock Foreground="#AAAAAA" FontSize="{StaticResource FontSizeSmall}" Margin="4,8,4,0" TextWrapping="Wrap">
+                                        <Run Foreground="#F1F1F1">Esc</Run> でドラッグを取り消し　<Run Foreground="#F1F1F1">Ctrl+S</Run> で保存
+                                    </TextBlock>
                                 </StackPanel>
                             </StackPanel>
                         </ScrollViewer>

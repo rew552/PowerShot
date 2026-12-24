@@ -5,6 +5,7 @@ namespace PowerShot.Utils
 {
     public static class FileNamingLogic
     {
+        internal const string TimestampFormat = "yyyyMMdd_HHmmss";
         public static readonly char[] ForbiddenChars = new char[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' };
 
         public static string ValidateName(string name)
@@ -37,7 +38,7 @@ namespace PowerShot.Utils
 
             if (string.IsNullOrWhiteSpace(prefix) && string.IsNullOrWhiteSpace(optionName))
             {
-                return string.Format("SS_{0}.{1}", timestamp.ToString("yyyyMMdd_HHmmss"), ext);
+                return string.Format("SS_{0}.{1}", timestamp.ToString(TimestampFormat), ext);
             }
 
             string baseName = prefix;
