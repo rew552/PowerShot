@@ -164,6 +164,10 @@
 
         .thumb-card {
             box-sizing: border-box;
+            padding: 0;
+            color: inherit;
+            font: inherit;
+            text-align: left;
             background-color: var(--bg-secondary);
             border: 1px solid var(--border);
             border-radius: 6px;
@@ -192,6 +196,9 @@
         .thumb-info {
             padding: 8px;
             font-size: 12px;
+        }
+        .thumb-info > span {
+            display: block;
         }
         .thumb-name {
             white-space: nowrap;
@@ -340,11 +347,11 @@
         <div id="gallery"></div>
     </div>
 
-    <div id="lightbox">
-        <button id="lightbox-close">✖</button>
-        <button id="nav-prev" class="lightbox-nav">❮</button>
+    <div id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-filename" aria-describedby="lightbox-folder">
+        <button id="lightbox-close" aria-label="拡大表示を閉じる">✖</button>
+        <button id="nav-prev" class="lightbox-nav" aria-label="前の画像">❮</button>
         <img id="lightbox-img" src="" alt="">
-        <button id="nav-next" class="lightbox-nav">❯</button>
+        <button id="nav-next" class="lightbox-nav" aria-label="次の画像">❯</button>
         <div class="lightbox-info">
             <div id="lightbox-filename"></div>
             <div id="lightbox-folder"></div>
@@ -356,6 +363,8 @@
         let selectedFolder;
         let currentFiles = [];
         let currentLightboxFiles = [];
+        let lightboxOrigin;
+        let pendingFrame;
 
         const folderTree = document.getElementById('folder-tree');
         const folderSelect = document.getElementById('folder-select');
@@ -364,15 +373,22 @@
         const includeSubfolders = document.getElementById('include-subfolders');
         const fileCount = document.getElementById('file-count');
         const lightbox = document.getElementById('lightbox');
+        const lightboxClose = document.getElementById('lightbox-close');
         const lightboxImg = document.getElementById('lightbox-img');
         const lightboxFilename = document.getElementById('lightbox-filename');
         const lightboxFolder = document.getElementById('lightbox-folder');
 
-        function renderTree(node, container, depth = 0, path = node.Name) {
+        function renderTree(node, parents = []) {
+            const depth = parents.length;
+            const folders = parents.concat(node.Name);
+            const path = folders.join(' / ');
             const item = document.createElement('button');
             item.className = 'folder-item' + (depth === 0 ? ' root-folder' : '');
             item.title = path;
-            const option = new Option(path);
+            // Show the selected folder first and omit the common root on deeper paths.
+            const parent = (depth > 1 ? parents.slice(1) : parents).join(' / ');
+            const label = parent ? node.Name + '（' + parent + '）' : node.Name;
+            const option = new Option(label, path);
             folderSelect.add(option);
             if (depth > 0) item.style.paddingLeft = `${16 + depth * 16}px`;
 
@@ -386,15 +402,13 @@
                 if (previous) previous.classList.remove('selected');
                 item.classList.add('selected');
                 option.selected = true;
-                selectedFolder = node;
+                folderSelect.title = path;
+                selectedFolder = { node, path };
                 renderGallery();
             };
 
-            container.appendChild(item);
-
-            if (node.Children) {
-                node.Children.forEach(child => renderTree(child, container, depth + 1, path + ' / ' + child.Name));
-            }
+            folderTree.appendChild(item);
+            node.Children.forEach(child => renderTree(child, folders));
         }
         folderSelect.onchange = () => folderTree.children[folderSelect.selectedIndex].click();
 
@@ -414,7 +428,7 @@
                     node.Children.forEach(child => collect(child, folder + ' / ' + child.Name));
                 }
             }
-            collect(selectedFolder, selectedFolder.Name);
+            collect(selectedFolder.node, selectedFolder.path);
             sortGallery();
         }
         includeSubfolders.onchange = renderGallery;
@@ -433,6 +447,7 @@
         document.getElementById('sort-select').onchange = sortGallery;
 
         function filterGallery() {
+            cancelAnimationFrame(pendingFrame);
             const query = searchInput.value.toLowerCase();
             const filtered = currentFiles.filter(({ file }) => file.Name.toLowerCase().includes(query));
             
@@ -447,9 +462,17 @@
                 return;
             }
 
+            appendCards(filtered, 0);
+        }
+
+        // Keep typing responsive for large folders. The lightbox can use all matches immediately.
+        function appendCards(filtered, start) {
+            const batchSize = start === 0 ? 80 : 320;
+            const end = Math.min(start + batchSize, filtered.length);
             const cards = document.createDocumentFragment();
-            filtered.forEach(({ file, folder }, index) => {
-                const card = document.createElement('div');
+            for (let index = start; index < end; index++) {
+                const { file, folder } = filtered[index];
+                const card = document.createElement('button');
                 card.className = 'thumb-card';
 
                 const img = document.createElement('img');
@@ -459,47 +482,62 @@
                 img.src = file.Path;
                 card.appendChild(img);
 
-                const info = document.createElement('div');
+                const info = document.createElement('span');
                 info.className = 'thumb-info';
 
-                const nameDiv = document.createElement('div');
-                nameDiv.className = 'thumb-name';
-                nameDiv.title = file.Name;
-                nameDiv.textContent = file.Name;
-                info.appendChild(nameDiv);
+                const name = document.createElement('span');
+                name.className = 'thumb-name';
+                name.title = file.Name;
+                name.textContent = file.Name;
+                info.appendChild(name);
 
                 if (includeSubfolders.checked) {
-                    const location = document.createElement('div');
+                    const location = document.createElement('span');
                     location.className = 'thumb-folder';
                     location.title = folder;
                     location.textContent = folder;
                     info.appendChild(location);
                 }
 
-                const dateDiv = document.createElement('div');
-                dateDiv.className = 'thumb-date';
-                dateDiv.textContent = `${file.Date} - ${formatBytes(file.Size)}`;
-                info.appendChild(dateDiv);
+                const date = document.createElement('span');
+                date.className = 'thumb-date';
+                date.textContent = `${file.Date} - ${formatBytes(file.Size)}`;
+                info.appendChild(date);
 
                 card.appendChild(info);
 
-                card.onclick = () => openLightbox(filtered, index);
+                card.onclick = () => openLightbox(filtered, index, card);
                 cards.appendChild(card);
-            });
+            }
             gallery.appendChild(cards);
+            if (end < filtered.length) {
+                pendingFrame = requestAnimationFrame(() => appendCards(filtered, end));
+            }
         }
 
         searchInput.oninput = filterGallery;
 
         // Lightbox
-        function openLightbox(filesArray, index) {
+        function setLightboxVisible(visible) {
+            document.getElementById('sidebar').inert = visible;
+            document.getElementById('main-content').inert = visible;
+            lightbox.style.display = visible ? 'flex' : 'none';
+        }
+
+        function openLightbox(filesArray, index, card) {
             currentLightboxFiles = filesArray;
-            const { file, folder } = filesArray[index];
+            lightboxOrigin = card;
+            showLightboxImage(index);
+            setLightboxVisible(true);
+            lightboxClose.focus();
+        }
+
+        function showLightboxImage(index) {
+            const { file, folder } = currentLightboxFiles[index];
             lightboxImg.src = file.Path;
             lightboxImg.alt = file.Name;
             lightboxFilename.textContent = `${file.Name} (${file.Date})`;
             lightboxFolder.textContent = includeSubfolders.checked ? folder : '';
-            lightbox.style.display = 'flex';
             lightbox.dataset.currentIndex = index;
         }
 
@@ -508,17 +546,20 @@
             let idx = parseInt(lightbox.dataset.currentIndex) + dir;
             if (idx < 0) idx = currentLightboxFiles.length - 1;
             if (idx >= currentLightboxFiles.length) idx = 0;
-            openLightbox(currentLightboxFiles, idx);
+            showLightboxImage(idx);
         }
 
         document.getElementById('nav-prev').onclick = (e) => { e.stopPropagation(); navigateLightbox(-1); };
         document.getElementById('nav-next').onclick = (e) => { e.stopPropagation(); navigateLightbox(1); };
 
         function closeLightbox() {
-            lightbox.style.display = 'none';
+            setLightboxVisible(false);
+            lightboxOrigin.focus({ preventScroll: true });
+            lightboxOrigin = null;
+            currentLightboxFiles = [];
         }
 
-        document.getElementById('lightbox-close').onclick = closeLightbox;
+        lightboxClose.onclick = closeLightbox;
         lightbox.onclick = (e) => { if (e.target === lightbox) closeLightbox(); };
 
         document.addEventListener('keydown', (e) => {
@@ -534,7 +575,7 @@
         try { folderDataObj = typeof FOLDER_DATA === 'string' ? JSON.parse(FOLDER_DATA) : FOLDER_DATA; } catch(e) { console.error("Error parsing folder data:", e); }
 
         if (folderDataObj && folderDataObj.Name) {
-            renderTree(folderDataObj, folderTree);
+            renderTree(folderDataObj);
             // Select root by default
             if (folderTree.firstChild) folderTree.firstChild.click();
         }

@@ -2,7 +2,7 @@
 # Exercise the generated page in a separate, headless Edge or Chrome profile.
 Describe 'Viewer folder search' {
     It 'scopes search, sorting and the lightbox to the selected folder and optional descendants' {
-        $browser = foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)) {
+        $browser = foreach ($base in @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)) {
             if (!$base) { continue }
             foreach ($app in 'Microsoft\Edge\Application\msedge.exe', 'Google\Chrome\Application\chrome.exe') {
                 $path = Join-Path $base $app
@@ -29,14 +29,27 @@ Describe 'Viewer folder search' {
             }
         } finally { $image.Dispose() }
 
-        $sources = 'Controllers\ViewerController.cs', 'Models\ViewerModels.cs', 'Models\AppSettings.cs', 'Models\SettingsManager.cs'
-        $compiler = @{ Path = @($sources | ForEach-Object { "$PSScriptRoot\..\src\$_" }) }
-        if ($PSVersionTable.PSEdition -eq 'Desktop') {
-            $compiler.ReferencedAssemblies = 'System.Core', 'System.Xml', 'System.Runtime.Serialization'
+        # More than one batch of thumbnails. Leave the two identically named images in separate branches.
+        $bulk = [IO.Directory]::CreateDirectory((Join-Path $root 'Images\B\Bulk')).FullName
+        foreach ($n in 1..175) {
+            [IO.File]::Copy((Join-Path $root 'Images\root.png'), (Join-Path $bulk ('item{0:000}.png' -f $n)))
         }
-        $viewer = Add-Type @compiler -PassThru | Where-Object FullName -eq 'PowerShot.Controllers.ViewerController'
-        $build = $viewer.GetMethod('BuildPage', [Reflection.BindingFlags]'Static,NonPublic')
-        $page = $build.Invoke($null, [string[]]@($src, 'Images'))
+
+        # The settings tests already load some of these types. Compile the viewer in a clean process.
+        $exe = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } else { 'pwsh.exe' }
+        $page = & (Join-Path $PSHOME $exe) -NoProfile -NonInteractive -Command {
+            param($source, $outputDir)
+            $ErrorActionPreference = 'Stop'
+            $sources = 'Controllers\ViewerController.cs', 'Models\ViewerModels.cs', 'Models\AppSettings.cs', 'Models\SettingsManager.cs'
+            $compiler = @{ Path = @($sources | ForEach-Object { Join-Path $source $_ }) }
+            if ($PSVersionTable.PSEdition -eq 'Desktop') {
+                $compiler.ReferencedAssemblies = 'System.Core', 'System.Xml', 'System.Runtime.Serialization'
+            }
+            Add-Type @compiler
+            $build = [PowerShot.Controllers.ViewerController].GetMethod('BuildPage', [Reflection.BindingFlags]'Static,NonPublic')
+            $build.Invoke($null, [string[]]@($outputDir, 'Images'))
+        } -Args "$PSScriptRoot\..\src", $src
+        $LASTEXITCODE | Should Be 0
 
         $checks = @'
 <script>
@@ -48,17 +61,32 @@ try {
     const scope = get('include-subfolders');
     const search = get('search-input');
     const sort = get('sort-select');
+    const folderSelect = get('folder-select');
+    const count = () => parseInt(get('file-count').textContent, 10);
+    const key = value => document.dispatchEvent(new KeyboardEvent('keydown', { key: value }));
     const query = value => { search.value = value; search.dispatchEvent(new Event('input')); };
     check(scope && !scope.checked, 'missing scope or wrong default');
     check(cards().length === 1 && paths()[0].endsWith('/root.png'), 'root only');
     query('sHoT');
     check(!cards().length, 'local search included nested images');
     scope.click();
-    check(cards().length === 2 && get('file-count').textContent.includes('2'), 'nested name match');
+    check(cards().length === 2 && count() === 2, 'nested name match');
+    query('item');
+    check(count() === 175, 'incomplete match count');
+    cards()[0].click();
+    key('ArrowLeft');
+    check(get('lightbox-img').src.endsWith('/item175.png'), 'navigation limited to visible thumbnails');
+    key('ArrowRight');
+    check(get('lightbox-img').src.endsWith('/item001.png'), 'did not wrap to first result');
+    key('Escape');
+    check(getComputedStyle(get('lightbox')).display === 'none', 'Escape did not close preview');
+    check(document.activeElement === cards()[0], 'did not return focus to the search result');
     query('');
-    check(cards().length === 4, 'all images under root');
+    check(count() === 179, 'all images under root');
     check(cards().every(card => card.querySelector('.thumb-date').getBoundingClientRect().bottom <=
         card.getBoundingClientRect().bottom), 'more rows cropped the file details');
+    query('#1 %20');
+    check(paths().length === 2 && paths().every(path => path.includes('%231%20%2520')), 'literal percent or hash');
     query('sHoT');
     const folders = cards().map(card => card.querySelector('.thumb-folder').textContent);
     check(folders[0] !== folders[1] && folders.every(name => name.includes('共通')), 'ambiguous duplicate names');
@@ -67,17 +95,29 @@ try {
     check(paths()[0].includes('/B/') && paths()[1].includes('/A/'), 'global date sort');
     cards()[0].click();
     check(get('lightbox-img').src === paths()[0] && get('lightbox').textContent.includes('B'), 'wrong preview');
+    search.focus();
+    check(document.activeElement !== search, 'search still interactive behind the preview');
     get('nav-next').click();
     check(get('lightbox-img').src === paths()[1] && get('lightbox').textContent.includes('A'), 'wrong next preview');
     get('nav-next').click();
     check(get('lightbox-img').src === paths()[0], 'navigation escaped search results');
     get('lightbox-close').click();
+    search.focus();
+    check(document.activeElement === search, 'search was not restored after closing preview');
     document.querySelectorAll('.folder-item').forEach(item => { if (item.textContent.trim().endsWith('A')) item.click(); });
     check(scope.checked && search.value === 'sHoT' && paths().length === 1 && paths()[0].includes('/A/'), 'sibling leaked');
     query('');
     check(cards().length === 2, 'empty search omitted images');
     scope.click();
     check(cards().length === 1 && paths()[0].endsWith('/other.png'), 'scope did not reset');
+    check(!document.querySelector('.thumb-folder'), 'local view should not repeat the selected path');
+    const nested = Array.from(folderSelect.options).find(option => option.value.endsWith('B / 共通'));
+    check(nested && nested.label === '共通（B）', 'compact label hides current folder or its parent');
+    nested.selected = true;
+    folderSelect.dispatchEvent(new Event('change'));
+    check(paths().length === 1 && paths()[0].includes('/B/'), 'compact folder selector');
+    scope.click();
+    check(document.querySelector('.thumb-folder').textContent.includes('B / 共通'), 'lost parent path');
     document.body.textContent = 'PASS';
 } catch (error) {
     document.body.textContent = 'FAIL ' + error.message;
@@ -88,7 +128,7 @@ try {
         $probe = Join-Path $src 'probe.html'
         [IO.File]::WriteAllText($probe, $html, [Text.Encoding]::UTF8)
         $output = Join-Path $root 'result.html'
-        $arguments = '--headless --window-size=880,340 --no-first-run --disable-background-networking --disable-extensions --disable-sync ' +
+        $arguments = '--headless --window-size=880,340 --no-first-run --disable-gpu --disable-component-update --disable-background-networking --disable-extensions --disable-sync ' +
             '--user-data-dir="' + (Join-Path $root 'browser') + '" --dump-dom "' + ([uri]$probe).AbsoluteUri + '"'
         $run = Start-Process -FilePath @($browser)[0] -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $output
         $run.ExitCode | Should Be 0
