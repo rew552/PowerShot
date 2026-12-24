@@ -210,11 +210,8 @@ namespace PowerShot.Controllers
             if (_capturedBitmap != null) RedrawPreview();
 
             UpdatePathDisplay();
-            if (Directory.Exists(_currentDirectory))
-            {
-                WatchDirectory();
-                RefreshExplorer();
-            }
+            WatchDirectory();
+            RefreshExplorer();
 
             // Initial focus on prefix entry
             ((TextBox)_window.FindName("PrefixTextBox")).Focus();
@@ -293,7 +290,8 @@ namespace PowerShot.Controllers
         // Only an explicit refresh may change the name the user is about to save.
         private void ReloadDirectory()
         {
-            if (_folderWatcher == null) WatchDirectory();
+            // A renamed folder keeps its original watcher even if the same path is recreated.
+            WatchDirectory();
             if (RefreshExplorer()) _fileNameComposer.RefreshIfAutomatic();
         }
 
@@ -351,6 +349,7 @@ namespace PowerShot.Controllers
             }
             catch (Exception ex)
             {
+                if (ex is DirectoryNotFoundException) StopWatchingDirectory();
                 _explorerListView.ItemsSource = null;
                 error.Text = "一覧を読み込めません。\n保存先を確認して F5 で再試行してください。";
                 error.ToolTip = ex.Message;

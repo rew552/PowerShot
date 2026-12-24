@@ -206,6 +206,46 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void RefreshAfterFolderIsReplacedFollowsTheNewDirectory()
+        {
+            File.WriteAllText(Output("古い.png"), "old");
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                var error = (TextBlock)window.FindName("ExplorerError");
+                list.SelectedIndex = 0;
+                Directory.Move(_settings.SaveFolder, Path.Combine(_root.FullName, "移動後"));
+                RefreshList(window);
+                Assert.Empty(list.Items);
+                Assert.False(((Button)window.FindName("DeleteButton")).IsEnabled);
+                Assert.Equal(Visibility.Visible, error.Visibility);
+
+                Directory.CreateDirectory(_settings.SaveFolder);
+                RefreshList(window);
+                Assert.Equal(Visibility.Collapsed, error.Visibility);
+                File.WriteAllText(Output("新しい.png"), "new");
+                WaitFor(() => list.Items.Count == 1);
+                Assert.Equal("新しい.png", ((ExplorerItem)list.Items[0]).Name);
+                Assert.Empty(list.SelectedItems);
+            });
+        }
+
+        [Fact]
+        public void UnavailableFolderAtOpenShowsHowToRetry()
+        {
+            Directory.Move(_settings.SaveFolder, Path.Combine(_root.FullName, "移動後"));
+            WithEditor((window, editor) =>
+            {
+                var error = (TextBlock)window.FindName("ExplorerError");
+                Assert.Equal(Visibility.Visible, error.Visibility);
+                Assert.Contains("F5", error.Text);
+                Directory.CreateDirectory(_settings.SaveFolder);
+                RefreshList(window);
+                Assert.Equal(Visibility.Collapsed, error.Visibility);
+            });
+        }
+
+        [Fact]
         public void RefreshKeepsUnchangedSelectionWithoutReapplyingTheSelectedName()
         {
             File.WriteAllText(Output("選択_002.jpg"), "sample");
