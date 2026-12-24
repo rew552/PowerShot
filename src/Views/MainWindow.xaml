@@ -392,6 +392,9 @@
                     <TextBlock Text="PowerShot 3.3" Foreground="#AAAAAA" FontSize="11" Margin="4,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
+                <TextBlock x:Name="SettingsWarning" Grid.Column="1" Text="設定を保存できませんでした"
+                           Foreground="#F4C374" FontSize="12" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" Visibility="Collapsed"/>
                 <StackPanel Grid.Column="2" Orientation="Horizontal">
                     <Button x:Name="SettingsToolButton" 
                             Width="45" Content="⚙" FontSize="{StaticResource FontSizeLarge}" 
@@ -481,11 +484,12 @@
                                 CornerRadius="2"
                                 Padding="8,4">
                             <TextBlock x:Name="PathDisplay"
+                                       TextTrimming="CharacterEllipsis"
                                        Foreground="#AAAAAA"
                                        FontFamily="Yu Gothic UI, Segoe UI"
                                        FontSize="{StaticResource FontSizeSmall}"
                                        VerticalAlignment="Center"
-                                       Text=".\"/>
+                                       Text="保存先"/>
                         </Border>
                     </DockPanel>
         

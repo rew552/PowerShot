@@ -93,6 +93,36 @@ namespace PowerShot.Tests
             });
         }
 
+        [Fact]
+        public void CurrentDestinationIsVisibleAndIncludesTheFullFolderInTheTooltip()
+        {
+            WithEditor((window, editor) =>
+            {
+                var location = (TextBlock)window.FindName("PathDisplay");
+                Assert.Equal("保存 先", location.Text);
+                Assert.Equal(_settings.SaveFolder, location.ToolTip);
+            });
+        }
+
+        [Fact]
+        public void FailedPreferenceAutosaveIsVisibleUntilTheNextSuccessfulWrite()
+        {
+            var path = Path.Combine(_root.FullName, "settings.json");
+            SettingsManager.Save(path, _settings);
+            WithEditor((window, editor) =>
+            {
+                var crop = (CheckBox)window.FindName("CropEnableCheckBox");
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    crop.IsChecked = true;
+
+                var warning = Assert.IsType<TextBlock>(window.FindName("SettingsWarning"));
+                Assert.Equal(Visibility.Visible, warning.Visibility);
+                Assert.False(SettingsManager.Load(path).CropEnabled);
+                crop.IsChecked = false;
+                Assert.Equal(Visibility.Collapsed, warning.Visibility);
+            });
+        }
+
         private static void AssertCrop(Window window, int x, int y, int width, int height)
         {
             var rect = (System.Windows.Shapes.Rectangle)window.FindName("CropSelectionRect");

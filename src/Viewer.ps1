@@ -3,6 +3,8 @@ $projectDir = Split-Path -Parent $scriptDir
 
 $csFiles = @(
     (Join-Path $scriptDir "Controllers\ViewerController.cs"),
+    (Join-Path $scriptDir "Models\AppSettings.cs"),
+    (Join-Path $scriptDir "Models\SettingsManager.cs"),
     (Join-Path $scriptDir "Models\ViewerModels.cs")
 )
 

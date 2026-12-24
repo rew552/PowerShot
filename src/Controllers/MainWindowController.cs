@@ -70,8 +70,7 @@ namespace PowerShot.Controllers
             _session = session;
             Saved = false;
 
-            string projectRoot = Path.GetDirectoryName(scriptDir);
-            string rootPath = Path.GetFullPath(Path.Combine(projectRoot, settings.SaveFolder));
+            string rootPath = SettingsManager.ResolveSaveFolder(scriptDir, settings.SaveFolder);
             _rootBoundary = NormalizePath(rootPath);
             _currentDirectory = ResolveInitialDirectory(rootPath);
 
@@ -218,7 +217,11 @@ namespace PowerShot.Controllers
             string normalizedRoot = _rootBoundary + Path.DirectorySeparatorChar;
             if (!normalizedTarget.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase)) return;
             if (!Directory.Exists(path)) return;
+            SetCurrentDirectory(path);
+        }
 
+        private void SetCurrentDirectory(string path)
+        {
             _currentDirectory = path;
             _session.LastDirectory = path;
             UpdatePathDisplay();
@@ -228,22 +231,12 @@ namespace PowerShot.Controllers
 
         private void UpdatePathDisplay()
         {
-            string root = _rootBoundary.TrimEnd('\\');
-            string current = NormalizePath(_currentDirectory).TrimEnd('\\');
-
-            if (current.Equals(root, StringComparison.OrdinalIgnoreCase))
-            {
-                _pathDisplay.Text = @".\";
-            }
-            else if (current.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-            {
-                string relative = current.Substring(root.Length).TrimStart('\\', '/');
-                _pathDisplay.Text = string.IsNullOrEmpty(relative) ? @".\" : @".\" + relative;
-            }
-            else
-            {
-                _pathDisplay.Text = Path.GetFileName(current);
-            }
+            string rootName = Path.GetFileName(_rootBoundary);
+            if (string.IsNullOrEmpty(rootName)) rootName = _rootBoundary + Path.DirectorySeparatorChar;
+            string relative = NormalizePath(_currentDirectory).Substring(_rootBoundary.Length).TrimStart('\\', '/');
+            _pathDisplay.Text = Path.Combine(rootName, relative);
+            _pathDisplay.ToolTip = _currentDirectory;
+            _backButton.IsEnabled = relative.Length > 0;
         }
 
         private ExplorerItem CreateExplorerItem(FileSystemInfo fsi, bool isDirectory)
@@ -520,18 +513,15 @@ namespace PowerShot.Controllers
             var controller = new SettingsWindowController(settingsWindow, _settings, _settingsPath, _fileNameComposer.GetDigits());
             if (!controller.ShowDialog()) return;
 
-            string projectRoot = Path.GetDirectoryName(_scriptDir);
-            string newRoot = Path.GetFullPath(Path.Combine(projectRoot, _settings.SaveFolder));
-            _rootBoundary = NormalizePath(newRoot);
+            ShowSettingsWarning(null);
+            string newRoot = SettingsManager.ResolveSaveFolder(_scriptDir, _settings.SaveFolder);
+            string boundary = NormalizePath(newRoot);
 
-            if (!Directory.Exists(_currentDirectory) ||
-                !(NormalizePath(_currentDirectory) + Path.DirectorySeparatorChar).StartsWith(_rootBoundary + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            // A newly chosen parent folder is an explicit destination, too.
+            if (!boundary.Equals(_rootBoundary, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(_currentDirectory))
             {
-                NavigateToDirectory(newRoot);
-            }
-            else
-            {
-                _fileNameComposer.Refresh();
+                _rootBoundary = boundary;
+                SetCurrentDirectory(newRoot);
             }
         }
 
@@ -638,7 +628,14 @@ namespace PowerShot.Controllers
 
         private void SaveSettings()
         {
-            SettingsManager.Save(_settingsPath, _settings);
+            ShowSettingsWarning(SettingsManager.Save(_settingsPath, _settings));
+        }
+
+        private void ShowSettingsWarning(string error)
+        {
+            var warning = (TextBlock)_window.FindName("SettingsWarning");
+            warning.ToolTip = error;
+            warning.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private static string NormalizePath(string path)

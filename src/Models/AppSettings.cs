@@ -24,6 +24,14 @@ namespace PowerShot.Models
         [DataMember(Order = 17)] public int CropHeight { get; set; }
         [DataMember(Order = 18)] public bool OverlayEnabled { get; set; }
 
+        public AppSettings WithSaveOptions(string folder, int quality)
+        {
+            var copy = (AppSettings)MemberwiseClone();
+            copy.SaveFolder = folder;
+            copy.JpegQuality = quality;
+            return copy;
+        }
+
         public static AppSettings Default()
         {
             return new AppSettings

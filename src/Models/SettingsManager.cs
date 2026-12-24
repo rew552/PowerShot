@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Runtime.Serialization.Json;
-using PowerShot.Models;
 
 namespace PowerShot.Models
 {
@@ -33,19 +32,45 @@ namespace PowerShot.Models
             }
         }
 
-        public static void Save(string path, AppSettings settings)
+        // The portable app resolves relative folders beside powershot.bat, one level above src.
+        public static string ResolveSaveFolder(string scriptDir, string folder)
         {
+            if (string.IsNullOrWhiteSpace(folder))
+                throw new ArgumentException("保存先フォルダを入力してください。");
+            string projectRoot = Path.GetDirectoryName(Path.GetFullPath(scriptDir).TrimEnd('\\', '/'));
+            return Path.GetFullPath(Path.Combine(projectRoot, folder));
+        }
+
+        // Return an error to the editor without truncating the last usable settings.
+        public static string Save(string path, AppSettings settings)
+        {
+            string temporary = null;
             try
             {
-                using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+                string candidate = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
+                using (var fs = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
+                    temporary = candidate;
                     var serializer = new DataContractJsonSerializer(typeof(AppSettings));
                     serializer.WriteObject(fs, settings);
                 }
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+                temporary = null;
+                return null;
             }
             catch (Exception ex)
             {
                 Console.WriteLine("  [Warn] 設定の保存に失敗しました: " + ex.Message);
+                return ex.Message;
+            }
+            finally
+            {
+                if (temporary != null)
+                {
+                    try { File.Delete(temporary); }
+                    catch (Exception ex) { Console.WriteLine("  [Warn] 設定の一時ファイルを削除できません: " + ex.Message); }
+                }
             }
         }
     }

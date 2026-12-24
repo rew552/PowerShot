@@ -31,6 +31,21 @@ namespace PowerShot.Tests
             return (FolderNode)method.Invoke(null, new object[] { dir });
         }
 
+        [Theory]
+        [InlineData("確認%20 #2.png")]
+        [InlineData("手順 #1.png")]
+        [InlineData("100%2F.png")]
+        public void ImageAndFolderUrlsRoundTripWithHashAndLiteralPercentEscapes(string name)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(_testDir, "出力 #1"));
+            var path = Path.Combine(dir.FullName, name);
+            File.WriteAllText(path, "");
+
+            var node = InvokeScanDirectory(dir);
+            Assert.Equal(dir.FullName, new Uri(node.Path).LocalPath);
+            Assert.Equal(path, new Uri(Assert.Single(node.Files).Path).LocalPath);
+        }
+
         [Fact]
         public void ScanDirectory_FiltersImageFiles()
         {
