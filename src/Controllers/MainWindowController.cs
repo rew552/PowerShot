@@ -57,13 +57,16 @@ namespace PowerShot.Controllers
         private Button _createFolderButton;
         private Button _cancelFolderButton;
 
-        // Save
+        // Output
         private Button _saveButton;
+        private Button _copyButton;
+        private readonly Action<IDataObject> _writeClipboard;
+        private readonly DispatcherTimer _copyFeedback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
 
         public bool Saved { get; private set; }
 
         public MainWindowController(Window window, Bitmap capturedBitmap, string scriptDir, AppSettings settings,
-            SessionState session, DateTime? capturedAt = null)
+            SessionState session, DateTime? capturedAt = null, Action<IDataObject> writeClipboard = null)
         {
             _window = window;
             _capturedBitmap = capturedBitmap;
@@ -71,6 +74,7 @@ namespace PowerShot.Controllers
             _settingsPath = Path.Combine(scriptDir, "settings.json");
             _settings = settings;
             _session = session;
+            _writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, true));
             Saved = false;
 
             string rootPath = SettingsManager.ResolveSaveFolder(scriptDir, settings.SaveFolder);
@@ -112,6 +116,7 @@ namespace PowerShot.Controllers
             _cancelFolderButton = (Button)_window.FindName("CancelFolderButton");
 
             _saveButton = (Button)_window.FindName("SaveButton");
+            _copyButton = (Button)_window.FindName("CopyButton");
         }
 
         private void BindEvents()
@@ -126,7 +131,11 @@ namespace PowerShot.Controllers
             _backButton.Click += BackButton_Click;
             ((Button)_window.FindName("RefreshButton")).Click += (s, e) => ReloadDirectory();
             _folderTimer.Tick += (s, e) => RefreshExplorer();
-            _window.Closed += (s, e) => StopWatchingDirectory();
+            _window.Closed += (s, e) =>
+            {
+                StopWatchingDirectory();
+                _copyFeedback.Stop();
+            };
             _explorerListView.MouseDoubleClick += ExplorerListView_MouseDoubleClick;
             _explorerListView.KeyDown += ExplorerListView_KeyDown;
             _explorerListView.SelectionChanged += ExplorerListView_SelectionChanged;
@@ -139,7 +148,16 @@ namespace PowerShot.Controllers
             if (_deleteButton != null) _deleteButton.Click += DeleteButton_Click;
 
             _saveButton.Click += SaveButton_Click;
+            _copyButton.IsEnabled = _capturedBitmap != null;
+            _copyButton.Click += (s, e) => CopyEditedImage();
+            var copyLabel = _copyButton.Content;
+            _copyFeedback.Tick += (s, e) =>
+            {
+                _copyFeedback.Stop();
+                _copyButton.Content = copyLabel;
+            };
 
+            _window.PreviewKeyDown += Window_PreviewKeyDown;
             _window.KeyDown += Window_KeyDown;
             _window.Closing += Window_Closing;
         }
@@ -510,7 +528,35 @@ namespace PowerShot.Controllers
             finally { ReloadDirectory(); }
         }
 
-        // --- Save ---
+        // --- Image output ---
+
+        private void CopyEditedImage()
+        {
+            if (_capturedBitmap == null) return;
+
+            _copyFeedback.Stop();
+            try
+            {
+                using (Bitmap image = RenderEditedImage())
+                using (var png = new MemoryStream())
+                {
+                    // Offer lossless PNG (including alpha) and a standard bitmap for older paste targets.
+                    image.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+                    png.Position = 0;
+                    var data = new DataObject();
+                    data.SetData("PNG", png, false);
+                    data.SetImage(ConvertBitmapToImageSource(image));
+                    _writeClipboard(data);
+                }
+                _copyButton.Content = "コピーしました";
+            }
+            catch (Exception ex)
+            {
+                _copyButton.Content = "コピー失敗・再試行";
+                Console.WriteLine("  [Warn] 編集結果をコピーできませんでした: " + ex.Message);
+            }
+            _copyFeedback.Start();
+        }
 
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
@@ -529,9 +575,6 @@ namespace PowerShot.Controllers
                 return;
             }
 
-            // Saving must not depend on the delayed preview having run.
-            if (_settings.CropEnabled) _cropController.Commit();
-            _overlayController.SyncSettings();
             string format = _fileNameComposer.GetFormat();
             string fileName = _fileNameComposer.GetFileName();
 
@@ -539,9 +582,8 @@ namespace PowerShot.Controllers
             bool nameConflict;
             try
             {
-                using (Bitmap finalBmp = CopyForSave())
+                using (Bitmap finalBmp = RenderEditedImage())
                 {
-                    ApplyOverlays(finalBmp, false);
                     error = FileManager.SaveImage(finalBmp, _currentDirectory, fileName, format,
                         _settings.JpegQuality, out nameConflict);
                 }
@@ -576,10 +618,24 @@ namespace PowerShot.Controllers
             _window.Close();
         }
 
-        private Bitmap CopyForSave()
+        private Bitmap RenderEditedImage()
         {
-            if (!_settings.CropEnabled) return (Bitmap)_capturedBitmap.Clone();
-            return _capturedBitmap.Clone(_cropController.Selection, _capturedBitmap.PixelFormat);
+            // Use the latest edit even when the delayed preview has not been drawn yet.
+            if (_settings.CropEnabled) _cropController.Commit();
+            _overlayController.SyncSettings();
+            Bitmap image = _settings.CropEnabled
+                ? _capturedBitmap.Clone(_cropController.Selection, _capturedBitmap.PixelFormat)
+                : (Bitmap)_capturedBitmap.Clone();
+            try
+            {
+                ApplyOverlays(image, false);
+                return image;
+            }
+            catch
+            {
+                image.Dispose();
+                throw;
+            }
         }
 
         // --- Settings dialog ---
@@ -678,6 +734,13 @@ namespace PowerShot.Controllers
         }
 
         // --- Window-level events ---
+
+        private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.C || Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift)) return;
+            e.Handled = true;
+            if (!e.IsRepeat) CopyEditedImage();
+        }
 
         private void Window_KeyDown(object sender, KeyEventArgs e)
         {

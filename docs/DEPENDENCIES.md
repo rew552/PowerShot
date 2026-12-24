@@ -75,7 +75,7 @@ graph TD
 ### 2.3 UI コントローラー
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
-| `MainWindowController.cs` | メイン画面の挙動、保存先の監視とファイル操作、プレビュー制御 | `CropController`, `OverlayController`, `FileNameComposer`, `SettingsWindowController`, `SettingsManager`, `PreviewLauncher`, `FileManager`, `FileSystemWatcher`, `RecycleBin`, `XamlLoader`, `OverlayRenderer`, `ExplorerItem` |
+| `MainWindowController.cs` | 編集結果のコピーと保存、プレビュー制御、保存先の監視とファイル操作 | `CropController`, `OverlayController`, `FileNameComposer`, `SettingsWindowController`, `SettingsManager`, `PreviewLauncher`, `FileManager`, `FileSystemWatcher`, `RecycleBin`, `XamlLoader`, `OverlayRenderer`, `ExplorerItem`, WPF の `Clipboard` と `DataObject` |
 | `CropController.cs` | プレビュー画像上のトリミング範囲選択ロジック | - |
 | `OverlayController.cs` | テキスト・システム情報の重畳設定管理 | `OverlayRenderer`, `ComboBoxHelper` |
 | `FileNameComposer.cs` | 保存ファイル名の自動生成・連番管理 | `SequenceManager`, `FileManager` |
