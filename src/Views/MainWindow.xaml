@@ -341,7 +341,7 @@
             <Setter Property="Background" Value="#2D2D30"/>
             <Setter Property="Foreground" Value="#AAAAAA"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="16,6"/>
+            <Setter Property="Padding" Value="10,6"/>
             <Setter Property="FontFamily" Value="Yu Gothic UI, Segoe UI"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -624,8 +624,7 @@
                             <!-- Filename Preview -->
                             <Border Background="#1E1E1E"
                                     CornerRadius="2"
-                                    Padding="8,5"
-                                    Margin="0,0,0,10">
+                                    Padding="8,5">
                                 <TextBlock x:Name="FileNamePreview"
                                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                                            Foreground="#569CD6"
@@ -637,7 +636,7 @@
         
                             <TextBlock x:Name="NameConflictMessage"
                                        Visibility="Collapsed" Foreground="#F4C374"
-                                       TextWrapping="Wrap" Margin="0,0,0,8"
+                                       TextWrapping="Wrap" Margin="0,8,0,0"
                                        Text="同名の項目があります。&#x0a;候補を確認し、もう一度保存してください。"/>
                         </StackPanel>
                     </Border>
@@ -709,8 +708,7 @@
                                         Style="{StaticResource PrimaryButton}" 
                                         Content="🔄 今すぐプレビューを更新"
                                         ToolTip="入力を止めると自動で更新されます。"
-                                        Margin="0,0,0,10"
-                                        Padding="0,10"
+                                        Padding="0,6"
                                         FontSize="{StaticResource FontSizeBase}"
                                         FontWeight="SemiBold"
                                         HorizontalAlignment="Stretch"/>
@@ -781,6 +779,7 @@
                     </Grid.ColumnDefinitions>
                     <Button x:Name="CopyButton" Style="{StaticResource SecondaryButton}"
                             Content="編集結果をコピー" ToolTip="編集結果をクリップボードにコピー (Ctrl+Shift+C)"
+                            AutomationProperties.Name="編集結果をコピー"
                             AutomationProperties.AcceleratorKey="Ctrl+Shift+C"
                             Height="Auto" Padding="4,0" FontSize="{StaticResource FontSizeBase}"
                             FontWeight="SemiBold" Focusable="False"/>

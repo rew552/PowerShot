@@ -99,6 +99,13 @@ namespace PowerShot.Tests
                     Assert.True(copyArea.Width > 0 && copyArea.Height > 0 && saveArea.Width > 0 && saveArea.Height > 0);
                     Assert.True(new Rect(size).Contains(copyArea) && new Rect(size).Contains(saveArea));
                     Assert.False(copyArea.IntersectsWith(saveArea));
+                    if (index == 1)
+                    {
+                        var preview = (Button)window.FindName("UpdatePreviewButton");
+                        Assert.True(Bounds(preview).Bottom <= tabs.TransformToAncestor(content)
+                            .TransformBounds(new Rect(tabs.RenderSize)).Bottom,
+                            "The shared action row should leave the overlay preview button in view.");
+                    }
                 }
             });
         }
@@ -190,6 +197,51 @@ namespace PowerShot.Tests
                 Assert.Empty(Directory.GetFiles(_settings.SaveFolder));
             }, prepare: image => image.SetPixel(0, 0, Color.FromArgb(17, 43, 231)),
                 writeClipboard: data => copied = (BitmapSource)data.GetData(DataFormats.Bitmap));
+        }
+
+        [Fact]
+        public void CopyAfterRemovingEditsStartsFromTheOriginalImage()
+        {
+            _settings.CropEnabled = true;
+            _settings.OverlayEnabled = true;
+            _settings.OverlayText = "最初の文字";
+            _settings.CropWidth = 160;
+            _settings.CropHeight = 90;
+            BitmapSource copied = null;
+            WithEditor((window, _) =>
+            {
+                Copy(window);
+                Assert.Equal(160, copied.PixelWidth);
+                Assert.True(Pixels(copied)[4 * (10 * 160 + 10)] < 200);
+
+                ((TextBox)window.FindName("OverlayTextBox")).Clear();
+                ((Button)window.FindName("ResetCropButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Copy(window);
+                Assert.Equal(480, copied.PixelWidth);
+                Assert.Equal(240, copied.PixelHeight);
+                var pixels = Pixels(copied);
+                Assert.True(pixels.Take(pixels.Length - 4).All(value => value == 255));
+                Assert.Equal(new byte[] { 255, 0, 0, 255 }, pixels[^4..]);
+                Assert.Empty(Directory.GetFiles(_settings.SaveFolder));
+            }, prepare: image => image.SetPixel(479, 239, Color.Blue),
+                writeClipboard: data => copied = (BitmapSource)data.GetData(DataFormats.Bitmap));
+        }
+
+        [Fact]
+        public void CopyKeepsTransparencyInThePngForPasteTargetsThatSupportIt()
+        {
+            byte[] pixels = null;
+            WithEditor((window, _) =>
+            {
+                Copy(window);
+                Assert.NotNull(pixels);
+                Assert.Equal(new byte[] { 231, 43, 17, 128 }, pixels[..4]);
+            }, prepare: image => image.SetPixel(0, 0, Color.FromArgb(128, 17, 43, 231)),
+                writeClipboard: data =>
+                {
+                    var stream = (Stream)data.GetData("PNG", false);
+                    pixels = Pixels(BitmapFrame.Create(stream));
+                });
         }
 
         [Fact]
