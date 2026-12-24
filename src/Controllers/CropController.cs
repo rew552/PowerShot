@@ -1,11 +1,12 @@
 using System;
-using System.Drawing;
+using Bitmap = System.Drawing.Bitmap;
+using Rectangle = System.Drawing.Rectangle;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using WpfShapeRect = System.Windows.Shapes.Rectangle;
 using WpfPoint = System.Windows.Point;
-using WpfSize = System.Windows.Size;
 using PowerShot.Models;
 
 
@@ -13,26 +14,39 @@ namespace PowerShot.Controllers
 {
     internal class CropController
     {
-        private const double MinSize = 10.0;
+        private const int MinSize = 10;
+        private const double GrabMargin = 12; // WPF device-independent pixels
 
-        private enum DragMode
+        [Flags]
+        internal enum DragMode
         {
-            None, DrawNew, Move,
-            ResizeTopLeft, ResizeTopRight, ResizeBottomLeft, ResizeBottomRight,
-            ResizeTop, ResizeBottom, ResizeLeft, ResizeRight
+            None = 0, DrawNew = 1, Move = 2,
+            ResizeLeft = 4, ResizeRight = 8, ResizeTop = 16, ResizeBottom = 32,
+            ResizeTopLeft = ResizeTop | ResizeLeft, ResizeTopRight = ResizeTop | ResizeRight,
+            ResizeBottomLeft = ResizeBottom | ResizeLeft, ResizeBottomRight = ResizeBottom | ResizeRight
         }
 
         private readonly Canvas _canvas;
         private readonly WpfShapeRect _selectionRect;
         private readonly TextBox _xBox, _yBox, _wBox, _hBox;
-        private readonly Bitmap _bitmap;
+        private readonly Rectangle _image;
         private readonly AppSettings _settings;
         private readonly Action _onChanged;
+        private readonly RectangleGeometry _cutout = new RectangleGeometry();
+        private readonly WpfShapeRect[] _handles = new WpfShapeRect[8];
 
-        private DragMode _dragMode = DragMode.None;
+        private DragMode _dragMode;
         private WpfPoint _dragStart;
-        private Rect _dragStartRect;
+        private Rectangle _dragStartRect;
+        private double _pixelsPerDip = 1;
         private bool _suppressTextChange;
+
+        private bool CanResizeWidth { get { return _image.Width > MinSize; } }
+        private bool CanResizeHeight { get { return _image.Height > MinSize; } }
+
+        // Only an explicit edit changes the preference used for future captures.
+        public Rectangle Selection { get; private set; }
+        public bool IsDragging { get { return _dragMode != DragMode.None; } }
 
         public CropController(Canvas canvas, WpfShapeRect selectionRect,
             TextBox xBox, TextBox yBox, TextBox wBox, TextBox hBox,
@@ -41,145 +55,199 @@ namespace PowerShot.Controllers
             _canvas = canvas;
             _selectionRect = selectionRect;
             _xBox = xBox; _yBox = yBox; _wBox = wBox; _hBox = hBox;
-            _bitmap = bitmap;
+            if (bitmap != null) _image = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
             _settings = settings;
             _onChanged = onChanged;
         }
 
         public void Initialize()
         {
-            if (_canvas != null && _bitmap != null)
+            if (_image.IsEmpty) return;
+
+            _canvas.Width = _image.Width;
+            _canvas.Height = _image.Height;
+            _canvas.MouseLeftButtonDown += OnMouseDown;
+            _canvas.MouseMove += OnMouseMove;
+            _canvas.MouseLeftButtonUp += OnMouseUp;
+            _canvas.LostMouseCapture += (s, e) => CancelDrag();
+            _canvas.MouseLeave += (s, e) => { if (!IsDragging) _canvas.Cursor = Cursors.Arrow; };
+
+            foreach (TextBox box in new[] { _xBox, _yBox, _wBox, _hBox })
             {
-                _canvas.Width = _bitmap.Width;
-                _canvas.Height = _bitmap.Height;
-                _canvas.MouseDown += OnMouseDown;
-                _canvas.MouseMove += OnMouseMove;
-                _canvas.MouseUp += OnMouseUp;
-                _canvas.MouseLeave += OnMouseLeave;
+                box.TextChanged += OnTextChanged;
+                box.LostKeyboardFocus += (s, e) => SyncFields(null);
             }
 
-            if (_xBox != null) _xBox.TextChanged += OnTextChanged;
-            if (_yBox != null) _yBox.TextChanged += OnTextChanged;
-            if (_wBox != null) _wBox.TextChanged += OnTextChanged;
-            if (_hBox != null) _hBox.TextChanged += OnTextChanged;
-
-            SyncTextBoxesFromSettings();
-            SyncRectFromSettings();
+            CreateGuides();
+            int x = _settings.CropX, y = _settings.CropY;
+            int w = _settings.CropWidth, h = _settings.CropHeight;
+            bool overlaps = w > 0 && h > 0 && x < _image.Width && y < _image.Height
+                && (long)x + w > 0 && (long)y + h > 0;
+            Display(overlaps ? ClampRect(x, y, w, h, _image.Width, _image.Height) : _image, null);
         }
 
         public void SetActive(bool active)
         {
-            if (_canvas != null)
-                _canvas.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            if (!active) CancelDrag();
+            _canvas.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         }
 
         public void Reset()
         {
-            if (_bitmap == null || _settings == null) return;
-            _settings.CropX = 0;
-            _settings.CropY = 0;
-            _settings.CropWidth = _bitmap.Width;
-            _settings.CropHeight = _bitmap.Height;
+            if (_image.IsEmpty) return;
+            CancelDrag();
+            Display(_image, null);
+            RememberSelection();
+        }
+
+        private void RememberSelection()
+        {
+            // Zero dimensions mean the entire image, including after a size change.
+            _settings.CropX = Selection.X;
+            _settings.CropY = Selection.Y;
+            _settings.CropWidth = Selection == _image ? 0 : Selection.Width;
+            _settings.CropHeight = Selection == _image ? 0 : Selection.Height;
             _onChanged();
-            SyncTextBoxesFromSettings();
-            SyncRectFromSettings();
         }
 
-        private void SyncTextBoxesFromSettings()
+        private void Display(Rectangle bounds, TextBox editing)
         {
-            if (_settings == null || _xBox == null) return;
-            _suppressTextChange = true;
-            _xBox.Text = _settings.CropX.ToString();
-            _yBox.Text = _settings.CropY.ToString();
-            _wBox.Text = _settings.CropWidth.ToString();
-            _hBox.Text = _settings.CropHeight.ToString();
-            _suppressTextChange = false;
-        }
-
-        private void SyncRectFromSettings()
-        {
-            if (_settings == null || _selectionRect == null || _bitmap == null) return;
-
-            if (_settings.CropWidth <= 0 || _settings.CropHeight <= 0)
-            {
-                _settings.CropWidth = _bitmap.Width;
-                _settings.CropHeight = _bitmap.Height;
-            }
-
-            UpdateRectUI(new Rect(_settings.CropX, _settings.CropY, _settings.CropWidth, _settings.CropHeight));
-        }
-
-        private void UpdateRectUI(Rect rect)
-        {
-            if (_selectionRect == null) return;
-            Canvas.SetLeft(_selectionRect, rect.X);
-            Canvas.SetTop(_selectionRect, rect.Y);
-            _selectionRect.Width = rect.Width;
-            _selectionRect.Height = rect.Height;
+            Selection = bounds;
+            Canvas.SetLeft(_selectionRect, bounds.X);
+            Canvas.SetTop(_selectionRect, bounds.Y);
+            _selectionRect.Width = bounds.Width;
+            _selectionRect.Height = bounds.Height;
             _selectionRect.Visibility = Visibility.Visible;
+            _cutout.Rect = new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+            PositionHandles();
+            SyncFields(editing);
+        }
+
+        private void SyncFields(TextBox editing)
+        {
+            _suppressTextChange = true;
+            try
+            {
+                if (editing != _xBox) _xBox.Text = Selection.X.ToString();
+                if (editing != _yBox) _yBox.Text = Selection.Y.ToString();
+                if (editing != _wBox) _wBox.Text = Selection.Width.ToString();
+                if (editing != _hBox) _hBox.Text = Selection.Height.ToString();
+            }
+            finally { _suppressTextChange = false; }
         }
 
         private void OnTextChanged(object sender, TextChangedEventArgs e)
         {
-            if (_suppressTextChange || _settings == null || _bitmap == null) return;
+            if (_suppressTextChange) return;
 
             int x, y, w, h;
-            if (int.TryParse(_xBox.Text, out x) &&
-                int.TryParse(_yBox.Text, out y) &&
-                int.TryParse(_wBox.Text, out w) &&
-                int.TryParse(_hBox.Text, out h))
-            {
-                Rectangle clamped = ClampToBitmap(x, y, w, h);
-                _settings.CropX = clamped.X;
-                _settings.CropY = clamped.Y;
-                _settings.CropWidth = clamped.Width;
-                _settings.CropHeight = clamped.Height;
+            if (!int.TryParse(_xBox.Text, out x) || !int.TryParse(_yBox.Text, out y) ||
+                !int.TryParse(_wBox.Text, out w) || !int.TryParse(_hBox.Text, out h)) return;
 
-                UpdateRectUI(new Rect(clamped.X, clamped.Y, clamped.Width, clamped.Height));
-                _onChanged();
+            // Leave the caret and partial input alone until focus moves or the user saves.
+            TextBox box = (TextBox)sender;
+            Rectangle bounds = ClampRect(x, y, w, h, _image.Width, _image.Height);
+            bool changed = bounds != Selection;
+            Display(bounds, box.IsKeyboardFocused ? box : null);
+            if (changed) RememberSelection();
+        }
+
+        private void CreateGuides()
+        {
+            // Darken only the discarded pixels. All guides live on the preview canvas.
+            var shade = new GeometryGroup { FillRule = FillRule.EvenOdd };
+            shade.Children.Add(new RectangleGeometry(new Rect(0, 0, _image.Width, _image.Height)));
+            shade.Children.Add(_cutout);
+            _canvas.Children.Insert(0, new System.Windows.Shapes.Path
+            {
+                Data = shade, Fill = Brushes.Black, Opacity = 0.48, IsHitTestVisible = false
+            });
+            for (int i = 0; i < _handles.Length; i++)
+            {
+                _handles[i] = new WpfShapeRect
+                {
+                    Fill = Brushes.White, Stroke = Brushes.MidnightBlue,
+                    IsHitTestVisible = false
+                };
+                _canvas.Children.Add(_handles[i]);
+            }
+
+            // The canvas retains its original pixel dimensions inside the Viewbox.
+            DependencyObject parent = VisualTreeHelper.GetParent(_canvas);
+            while (parent != null && !(parent is Viewbox))
+                parent = VisualTreeHelper.GetParent(parent);
+            var view = parent as Viewbox;
+            if (view != null)
+            {
+                view.SizeChanged += (s, e) => UpdateScale(view);
+                _canvas.Loaded += (s, e) => UpdateScale(view);
+                UpdateScale(view);
             }
         }
 
-        private DragMode HitTest(WpfPoint p)
+        private void UpdateScale(Viewbox view)
         {
-            if (_selectionRect.Visibility != Visibility.Visible) return DragMode.DrawNew;
+            double scale = _canvas.TransformToAncestor(view).TransformBounds(new Rect(0, 0, 1, 1)).Width;
+            if (scale <= 0 || view.ActualWidth == 0) return;
+            _pixelsPerDip = 1 / scale;
+            PositionHandles();
+        }
 
-            double x = Canvas.GetLeft(_selectionRect);
-            double y = Canvas.GetTop(_selectionRect);
-            double w = _selectionRect.Width;
-            double h = _selectionRect.Height;
+        private void PositionHandles()
+        {
+            double unit = _pixelsPerDip;
+            double side = 8 * unit;
+            _selectionRect.StrokeThickness = Math.Min(1.5 * unit, Math.Min(Selection.Width, Selection.Height) / 2.0);
+            int i = 0;
+            for (int row = 0; row <= 2; row++)
+            for (int col = 0; col <= 2; col++)
+            {
+                if (row == 1 && col == 1) continue;
+                WpfShapeRect handle = _handles[i++];
+                bool fits = HandleFits(col, CanResizeWidth, Selection.Width / side)
+                    && HandleFits(row, CanResizeHeight, Selection.Height / side);
+                handle.Visibility = fits ? Visibility.Visible : Visibility.Collapsed;
+                if (!fits) continue;
+                handle.Width = handle.Height = side;
+                handle.StrokeThickness = unit;
+                Canvas.SetLeft(handle, Selection.X + (col * Selection.Width - side) / 2);
+                Canvas.SetTop(handle, Selection.Y + (row * Selection.Height - side) / 2);
+            }
+        }
 
-            double scale = _canvas.ActualWidth > 0 && _canvas.Width > 0 
-                           ? _canvas.ActualWidth / _canvas.Width 
-                           : 1.0;
-            double effectiveMargin = 12.0 / scale;
+        private static bool HandleFits(int index, bool canResize, double space)
+        {
+            if (!canResize) return index == 1 && space >= 1;
+            return space >= (index == 1 ? 3 : 1.5);
+        }
 
-            bool left = Math.Abs(p.X - x) <= effectiveMargin;
-            bool right = Math.Abs(p.X - (x + w)) <= effectiveMargin;
-            bool top = Math.Abs(p.Y - y) <= effectiveMargin;
-            bool bottom = Math.Abs(p.Y - (y + h)) <= effectiveMargin;
+        internal DragMode HitTest(WpfPoint p)
+        {
+            Rectangle r = Selection;
+            double margin = GrabMargin * _pixelsPerDip;
+            // Keep a move target at the centre, even on a tiny selection.
+            double insideX = Math.Min(margin, r.Width / 4.0);
+            double insideY = Math.Min(margin, r.Height / 4.0);
+            if (p.X < r.Left - margin || p.X > r.Right + margin ||
+                p.Y < r.Top - margin || p.Y > r.Bottom + margin) return DragMode.DrawNew;
 
-            bool insideX = p.X >= x && p.X <= x + w;
-            bool insideY = p.Y >= y && p.Y <= y + h;
-
-            if (top && left) return DragMode.ResizeTopLeft;
-            if (top && right) return DragMode.ResizeTopRight;
-            if (bottom && left) return DragMode.ResizeBottomLeft;
-            if (bottom && right) return DragMode.ResizeBottomRight;
-
-            if (top && insideX) return DragMode.ResizeTop;
-            if (bottom && insideX) return DragMode.ResizeBottom;
-            if (left && insideY) return DragMode.ResizeLeft;
-            if (right && insideY) return DragMode.ResizeRight;
-
-            if (insideX && insideY) return DragMode.Move;
-
-            return DragMode.DrawNew;
+            DragMode edges = DragMode.None;
+            if (CanResizeWidth)
+            {
+                if (p.X <= r.Left + insideX) edges |= DragMode.ResizeLeft;
+                if (p.X >= r.Right - insideX) edges |= DragMode.ResizeRight;
+            }
+            if (CanResizeHeight)
+            {
+                if (p.Y <= r.Top + insideY) edges |= DragMode.ResizeTop;
+                if (p.Y >= r.Bottom - insideY) edges |= DragMode.ResizeBottom;
+            }
+            if (edges != DragMode.None) return edges;
+            return r == _image ? DragMode.DrawNew : DragMode.Move;
         }
 
         private void SetCursor(DragMode mode)
         {
-            if (_canvas == null) return;
             switch (mode)
             {
                 case DragMode.ResizeTopLeft:
@@ -201,157 +269,117 @@ namespace PowerShot.Controllers
             }
         }
 
-        private bool IsCropEnabled()
-        {
-            return _settings != null && _settings.CropEnabled && _bitmap != null;
-        }
-
         private void OnMouseDown(object sender, MouseButtonEventArgs e)
         {
-            if (!IsCropEnabled()) return;
-
-            WpfPoint p = e.GetPosition(_canvas);
-            _dragStart = p;
-            _dragMode = HitTest(p);
-
-            if (_dragMode == DragMode.DrawNew)
-            {
-                _dragStartRect = new Rect(p, new WpfSize(0, 0));
-                UpdateRectUI(_dragStartRect);
-            }
-            else
-            {
-                _dragStartRect = new Rect(
-                    Canvas.GetLeft(_selectionRect), Canvas.GetTop(_selectionRect),
-                    _selectionRect.Width, _selectionRect.Height);
-            }
-
-            _canvas.CaptureMouse();
+            if (!_settings.CropEnabled || !_canvas.CaptureMouse()) return;
+            _canvas.Focus();
+            BeginDrag(e.GetPosition(_canvas));
+            e.Handled = true;
         }
 
         private void OnMouseMove(object sender, MouseEventArgs e)
         {
-            if (!IsCropEnabled()) return;
-
+            if (!_settings.CropEnabled) return;
             WpfPoint p = e.GetPosition(_canvas);
-
-            if (_dragMode == DragMode.None)
-            {
-                SetCursor(HitTest(p));
-                return;
-            }
-
-            Rect newRect = ComputeDragRect(p);
-            ClampToCanvas(ref newRect);
-            UpdateRectUI(newRect);
-
-            _suppressTextChange = true;
-            if (_xBox != null) _xBox.Text = Math.Round(newRect.X).ToString();
-            if (_yBox != null) _yBox.Text = Math.Round(newRect.Y).ToString();
-            if (_wBox != null) _wBox.Text = Math.Round(newRect.Width).ToString();
-            if (_hBox != null) _hBox.Text = Math.Round(newRect.Height).ToString();
-            _suppressTextChange = false;
-        }
-
-        private Rect ComputeDragRect(WpfPoint p)
-        {
-            double dx = p.X - _dragStart.X;
-            double dy = p.Y - _dragStart.Y;
-            Rect r = _dragStartRect;
-
-            if (_dragMode == DragMode.DrawNew)
-            {
-                double x = Math.Min(p.X, _dragStart.X);
-                double y = Math.Min(p.Y, _dragStart.Y);
-                return new Rect(x, y, Math.Abs(p.X - _dragStart.X), Math.Abs(p.Y - _dragStart.Y));
-            }
-            if (_dragMode == DragMode.Move)
-            {
-                r.X += dx; r.Y += dy;
-                return r;
-            }
-
-            bool draggedLeft = _dragMode == DragMode.ResizeLeft
-                || _dragMode == DragMode.ResizeTopLeft
-                || _dragMode == DragMode.ResizeBottomLeft;
-            bool draggedRight = _dragMode == DragMode.ResizeRight
-                || _dragMode == DragMode.ResizeTopRight
-                || _dragMode == DragMode.ResizeBottomRight;
-            bool draggedTop = _dragMode == DragMode.ResizeTop
-                || _dragMode == DragMode.ResizeTopLeft
-                || _dragMode == DragMode.ResizeTopRight;
-            bool draggedBottom = _dragMode == DragMode.ResizeBottom
-                || _dragMode == DragMode.ResizeBottomLeft
-                || _dragMode == DragMode.ResizeBottomRight;
-
-            if (draggedLeft) { r.X += dx; r.Width -= dx; }
-            if (draggedRight) r.Width += dx;
-            if (draggedTop) { r.Y += dy; r.Height -= dy; }
-            if (draggedBottom) r.Height += dy;
-
-            if (r.Width < MinSize) { r.Width = MinSize; if (draggedLeft) r.X = _dragStartRect.Right - MinSize; }
-            if (r.Height < MinSize) { r.Height = MinSize; if (draggedTop) r.Y = _dragStartRect.Bottom - MinSize; }
-            return r;
-        }
-
-        private void ClampToCanvas(ref Rect r)
-        {
-            if (r.X < 0) r.X = 0;
-            if (r.Y < 0) r.Y = 0;
-            if (r.Width > _canvas.Width) r.Width = _canvas.Width;
-            if (r.Height > _canvas.Height) r.Height = _canvas.Height;
-            if (r.Right > _canvas.Width) r.X = _canvas.Width - r.Width;
-            if (r.Bottom > _canvas.Height) r.Y = _canvas.Height - r.Height;
-            if (r.X < 0) r.X = 0;
-            if (r.Y < 0) r.Y = 0;
+            if (!IsDragging) SetCursor(HitTest(p));
+            else DragTo(p);
         }
 
         private void OnMouseUp(object sender, MouseButtonEventArgs e)
         {
-            if (_dragMode == DragMode.None) return;
+            if (!IsDragging) return;
+            WpfPoint p = e.GetPosition(_canvas);
+            DragTo(p);
+            Commit();
+            SetCursor(HitTest(p));
+            e.Handled = true;
+        }
 
-            _canvas.ReleaseMouseCapture();
+        internal void BeginDrag(WpfPoint p)
+        {
+            _dragStart = p;
+            _dragStartRect = Selection;
+            _dragMode = HitTest(p);
+            SetCursor(_dragMode);
+        }
+
+        internal void DragTo(WpfPoint p)
+        {
+            if (!IsDragging) return;
+            Rectangle next = ComputeDragRect(p);
+            if (next != Selection) Display(next, null);
+        }
+
+        public void Commit()
+        {
+            bool changed = IsDragging && Selection != _dragStartRect;
             _dragMode = DragMode.None;
-
-            if (_settings == null || _xBox == null) return;
-
-            int x, y, w, h;
-            int.TryParse(_xBox.Text, out x);
-            int.TryParse(_yBox.Text, out y);
-            int.TryParse(_wBox.Text, out w);
-            int.TryParse(_hBox.Text, out h);
-
-            Rectangle clamped = ClampToBitmap(x, y, w, h);
-            _settings.CropX = clamped.X;
-            _settings.CropY = clamped.Y;
-            _settings.CropWidth = clamped.Width;
-            _settings.CropHeight = clamped.Height;
-            _onChanged();
+            if (_canvas.IsMouseCaptured) _canvas.ReleaseMouseCapture();
+            SyncFields(null);
+            if (changed) RememberSelection();
         }
 
-        private void OnMouseLeave(object sender, MouseEventArgs e)
+        public bool CancelDrag()
         {
-            if (_dragMode == DragMode.None && _canvas != null)
-                _canvas.Cursor = Cursors.Arrow;
+            if (!IsDragging) return false;
+            _dragMode = DragMode.None;
+            if (_canvas.IsMouseCaptured) _canvas.ReleaseMouseCapture();
+            Display(_dragStartRect, null);
+            return true;
         }
 
-        private Rectangle ClampToBitmap(int x, int y, int w, int h)
+        private Rectangle ComputeDragRect(WpfPoint p)
         {
-            return ClampRect(x, y, w, h, _bitmap.Width, _bitmap.Height);
+            Rectangle r = _dragStartRect;
+            int width = _image.Width, height = _image.Height;
+            int dx = (int)Math.Round(p.X - _dragStart.X);
+            int dy = (int)Math.Round(p.Y - _dragStart.Y);
+
+            if (_dragMode == DragMode.DrawNew)
+            {
+                if (dx == 0 && dy == 0) return r;
+                int x = Clamp((int)Math.Round(_dragStart.X), 0, width);
+                int y = Clamp((int)Math.Round(_dragStart.Y), 0, height);
+                int endX = Clamp((int)Math.Round(p.X), 0, width);
+                int endY = Clamp((int)Math.Round(p.Y), 0, height);
+                int w = Math.Max(Math.Abs(endX - x), Math.Min(MinSize, width));
+                int h = Math.Max(Math.Abs(endY - y), Math.Min(MinSize, height));
+                return new Rectangle(Clamp(endX < x ? x - w : x, 0, width - w),
+                    Clamp(endY < y ? y - h : y, 0, height - h), w, h);
+            }
+            if (_dragMode == DragMode.Move)
+            {
+                r.X = Clamp(r.X + dx, 0, width - r.Width);
+                r.Y = Clamp(r.Y + dy, 0, height - r.Height);
+                return r;
+            }
+
+            // Clamp the moving edge before constructing the rectangle. The opposite edge stays fixed.
+            int left = r.Left, top = r.Top, right = r.Right, bottom = r.Bottom;
+            if ((_dragMode & DragMode.ResizeLeft) != 0)
+                left = Clamp(left + dx, 0, right - Math.Min(MinSize, width));
+            if ((_dragMode & DragMode.ResizeRight) != 0)
+                right = Clamp(right + dx, left + Math.Min(MinSize, width), width);
+            if ((_dragMode & DragMode.ResizeTop) != 0)
+                top = Clamp(top + dy, 0, bottom - Math.Min(MinSize, height));
+            if ((_dragMode & DragMode.ResizeBottom) != 0)
+                bottom = Clamp(bottom + dy, top + Math.Min(MinSize, height), height);
+            return Rectangle.FromLTRB(left, top, right, bottom);
+        }
+
+        private static int Clamp(int value, int min, int max)
+        {
+            return Math.Max(min, Math.Min(value, max));
         }
 
         public static Rectangle ClampRect(int x, int y, int w, int h, int srcW, int srcH)
         {
-            int min = (int)MinSize;
-            if (x < 0) x = 0;
-            if (y < 0) y = 0;
-            if (x > srcW - min) x = srcW - min;
-            if (y > srcH - min) y = srcH - min;
-            if (w < min) w = min;
-            if (h < min) h = min;
-            if (x + w > srcW) w = srcW - x;
-            if (y + h > srcH) h = srcH - y;
-            return new Rectangle(x, y, w, h);
+            if (srcW <= 0 || srcH <= 0) return Rectangle.Empty;
+            int minWidth = Math.Min(MinSize, srcW);
+            int minHeight = Math.Min(MinSize, srcH);
+            x = Clamp(x, 0, srcW - minWidth);
+            y = Clamp(y, 0, srcH - minHeight);
+            return new Rectangle(x, y, Clamp(w, minWidth, srcW - x), Clamp(h, minHeight, srcH - y));
         }
     }
 }

@@ -41,6 +41,7 @@ namespace PowerShot.Controllers
 
         // Preview surface
         private System.Windows.Controls.Image _previewImage;
+        private bool _plainPreviewShown;
 
         // Explorer
         private ListView _explorerListView;
@@ -172,7 +173,8 @@ namespace PowerShot.Controllers
             if (cropEnableBox != null)
             {
                 cropEnableBox.IsChecked = _settings.CropEnabled;
-                cropEnableBox.Click += (s, e) => OnCropEnabledToggled(cropEnableBox.IsChecked ?? false);
+                cropEnableBox.Checked += (s, e) => OnCropEnabledToggled(true);
+                cropEnableBox.Unchecked += (s, e) => OnCropEnabledToggled(false);
             }
             _cropController.SetActive(_settings.CropEnabled);
             if (resetCropButton != null) resetCropButton.Click += (s, e) => _cropController.Reset();
@@ -451,6 +453,7 @@ namespace PowerShot.Controllers
             }
 
             // Saving must not depend on the delayed preview having run.
+            if (_settings.CropEnabled) _cropController.Commit();
             _overlayController.SyncSettings();
             string format = _fileNameComposer.GetFormat();
             string fileName = _fileNameComposer.GetFileName();
@@ -499,10 +502,7 @@ namespace PowerShot.Controllers
         private Bitmap CopyForSave()
         {
             if (!_settings.CropEnabled) return (Bitmap)_capturedBitmap.Clone();
-            Rectangle crop = CropController.ClampRect(
-                _settings.CropX, _settings.CropY, _settings.CropWidth, _settings.CropHeight,
-                _capturedBitmap.Width, _capturedBitmap.Height);
-            return _capturedBitmap.Clone(crop, _capturedBitmap.PixelFormat);
+            return _capturedBitmap.Clone(_cropController.Selection, _capturedBitmap.PixelFormat);
         }
 
         // --- Settings dialog ---
@@ -557,10 +557,19 @@ namespace PowerShot.Controllers
         {
             if (_capturedBitmap == null) return;
 
+            // The crop guides are separate WPF elements. Only text needs a new bitmap.
+            if (!_settings.OverlayEnabled)
+            {
+                if (!_plainPreviewShown) _previewImage.Source = ConvertBitmapToImageSource(_capturedBitmap);
+                _plainPreviewShown = true;
+                return;
+            }
+
             using (Bitmap previewBmp = (Bitmap)_capturedBitmap.Clone())
             {
                 ApplyOverlays(previewBmp, true);
                 _previewImage.Source = ConvertBitmapToImageSource(previewBmp);
+                _plainPreviewShown = false;
             }
         }
 
@@ -570,7 +579,11 @@ namespace PowerShot.Controllers
             if (_previewRedrawTimer == null)
             {
                 _previewRedrawTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-                _previewRedrawTimer.Tick += (s, e) => SaveSettingsAndRedraw();
+                _previewRedrawTimer.Tick += (s, e) =>
+                {
+                    // A previous edit may still be pending when a cancellable drag starts.
+                    if (!_cropController.IsDragging) SaveSettingsAndRedraw();
+                };
             }
             _previewRedrawTimer.Stop();
             _previewRedrawTimer.Start();
@@ -581,7 +594,7 @@ namespace PowerShot.Controllers
             if (!_settings.OverlayEnabled) return;
 
             Rectangle bounds = (isPreview && _settings.CropEnabled)
-                ? CropController.ClampRect(_settings.CropX, _settings.CropY, _settings.CropWidth, _settings.CropHeight, bmp.Width, bmp.Height)
+                ? _cropController.Selection
                 : new Rectangle(0, 0, bmp.Width, bmp.Height);
 
             OverlayRenderer.Apply(bmp, _settings, bounds);
@@ -593,7 +606,8 @@ namespace PowerShot.Controllers
         {
             if (e.Key == Key.Escape)
             {
-                _window.Close();
+                if (!_cropController.CancelDrag()) _window.Close();
+                e.Handled = true;
             }
             else if (e.Key == Key.Delete)
             {

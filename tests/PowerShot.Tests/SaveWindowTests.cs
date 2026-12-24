@@ -34,12 +34,14 @@ namespace PowerShot.Tests
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
 
-        private void WithEditor(Action<Window, MainWindowController> check)
+        private void WithEditor(Action<Window, MainWindowController> check, int width = 480, int height = 240,
+            Action<Bitmap> prepare = null)
         {
             WpfTest.Run(() =>
             {
-                using var capture = new Bitmap(480, 240);
+                using var capture = new Bitmap(width, height);
                 using (var graphics = Graphics.FromImage(capture)) graphics.Clear(Color.White);
+                prepare?.Invoke(capture);
                 var window = XamlLoader.LoadWindow(AppContext.BaseDirectory, "MainWindow");
                 var editor = new MainWindowController(window, capture, _root.FullName, _settings, _session, CapturedAt);
                 try { check(window, editor); }
@@ -88,6 +90,206 @@ namespace PowerShot.Tests
                 Assert.True(saved.GetPixel(470, 230).R < 200);
                 Assert.Equal(Color.White.ToArgb(), saved.GetPixel(10, 10).ToArgb());
                 Assert.Equal("撮影完了", _settings.OverlayText);
+            });
+        }
+
+        private static void AssertCrop(Window window, int x, int y, int width, int height)
+        {
+            var rect = (System.Windows.Shapes.Rectangle)window.FindName("CropSelectionRect");
+            Assert.Equal(x, Canvas.GetLeft(rect));
+            Assert.Equal(y, Canvas.GetTop(rect));
+            Assert.Equal(width, rect.Width);
+            Assert.Equal(height, rect.Height);
+            Assert.Equal(x.ToString(), ((TextBox)window.FindName("CropXTextBox")).Text);
+            Assert.Equal(y.ToString(), ((TextBox)window.FindName("CropYTextBox")).Text);
+            Assert.Equal(width.ToString(), ((TextBox)window.FindName("CropWidthTextBox")).Text);
+            Assert.Equal(height.ToString(), ((TextBox)window.FindName("CropHeightTextBox")).Text);
+        }
+
+        [Theory]
+        [InlineData(480, 240, 0, 0, 0, 0, 0, 0, 480, 240)]
+        [InlineData(480, 240, 3500, 1900, 300, 200, 0, 0, 480, 240)]
+        [InlineData(480, 240, 350, 190, 300, 200, 350, 190, 130, 50)]
+        [InlineData(8, 80, 0, 12, 72, 35, 0, 12, 8, 35)]
+        [InlineData(80, 8, 12, 0, 35, 72, 12, 0, 35, 8)]
+        public void RestoredCrop_MatchesFrameFieldsAndSavedPixels(int imageWidth, int imageHeight,
+            int oldX, int oldY, int oldWidth, int oldHeight, int x, int y, int w, int h)
+        {
+            _settings.CropEnabled = true;
+            _settings.CropX = oldX;
+            _settings.CropY = oldY;
+            _settings.CropWidth = oldWidth;
+            _settings.CropHeight = oldHeight;
+            WithEditor((window, editor) =>
+            {
+                AssertCrop(window, x, y, w, h);
+                Save(window);
+                Assert.True(editor.Saved);
+                using var saved = new Bitmap(Output("SS_20261220_101112.png"));
+                Assert.Equal(w, saved.Width);
+                Assert.Equal(h, saved.Height);
+                Assert.Equal(Color.Red.ToArgb(), saved.GetPixel(0, 0).ToArgb());
+                Assert.Equal(Color.Blue.ToArgb(), saved.GetPixel(w - 1, 0).ToArgb());
+                Assert.Equal(Color.Lime.ToArgb(), saved.GetPixel(0, h - 1).ToArgb());
+                Assert.Equal(Color.Black.ToArgb(), saved.GetPixel(w - 1, h - 1).ToArgb());
+            }, imageWidth, imageHeight, bitmap =>
+            {
+                bitmap.SetPixel(x, y, Color.Red);
+                bitmap.SetPixel(x + w - 1, y, Color.Blue);
+                bitmap.SetPixel(x, y + h - 1, Color.Lime);
+                bitmap.SetPixel(x + w - 1, y + h - 1, Color.Black);
+            });
+        }
+
+        [Fact]
+        public void OpeningASmallerImageKeepsTheLastExplicitCropForTheNextLargeImage()
+        {
+            _settings.CropEnabled = true;
+            WithEditor((window, _) =>
+            {
+                ((TextBox)window.FindName("CropXTextBox")).Text = "3500";
+                ((TextBox)window.FindName("CropYTextBox")).Text = "1900";
+                ((TextBox)window.FindName("CropWidthTextBox")).Text = "300";
+                ((TextBox)window.FindName("CropHeightTextBox")).Text = "200";
+                AssertCrop(window, 3500, 1900, 300, 200);
+            }, 3840, 2160);
+            WithEditor((window, _) => AssertCrop(window, 0, 0, 480, 240));
+            WithEditor((window, _) => AssertCrop(window, 3500, 1900, 300, 200), 3840, 2160);
+        }
+
+        [Fact]
+        public void ResetClearsTheOldCropAcrossImageSizes()
+        {
+            _settings.CropEnabled = true;
+            _settings.CropWidth = 120;
+            _settings.CropHeight = 150;
+            WithEditor((window, _) =>
+            {
+                AssertCrop(window, 0, 0, 120, 150);
+                ((Button)window.FindName("ResetCropButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                AssertCrop(window, 0, 0, 480, 240);
+            });
+            WithEditor((window, _) => AssertCrop(window, 0, 0, 800, 600), 800, 600);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ManualCrop_ClampsFieldsAndOnlyAppliesWhenEnabled(bool enabled)
+        {
+            WithEditor((window, editor) =>
+            {
+                var toggle = (CheckBox)window.FindName("CropEnableCheckBox");
+                var canvas = (Canvas)window.FindName("CropCanvas");
+                Assert.Equal(Visibility.Collapsed, canvas.Visibility);
+                toggle.IsChecked = true;
+                Assert.Equal(Visibility.Visible, canvas.Visibility);
+                ((TextBox)window.FindName("CropXTextBox")).Text = "-8";
+                ((TextBox)window.FindName("CropYTextBox")).Text = "250";
+                ((TextBox)window.FindName("CropWidthTextBox")).Text = "120";
+                ((TextBox)window.FindName("CropHeightTextBox")).Text = "999";
+                AssertCrop(window, 0, 230, 120, 10);
+                toggle.IsChecked = false;
+                Assert.Equal(Visibility.Collapsed, canvas.Visibility);
+                toggle.IsChecked = enabled;
+                AssertCrop(window, 0, 230, 120, 10);
+                if (enabled) ((TextBox)window.FindName("CropWidthTextBox")).Text = "99999999999999";
+                Save(window);
+                Assert.True(editor.Saved);
+                AssertCrop(window, 0, 230, 120, 10);
+                using var saved = new Bitmap(Output("SS_20261220_101112.png"));
+                Assert.Equal(enabled ? 120 : 480, saved.Width);
+                Assert.Equal(enabled ? 10 : 240, saved.Height);
+            });
+        }
+
+        [Fact]
+        public void CropCanvasStaysAlignedWithPreviewAndLeavesRoomForEditor()
+        {
+            _settings.CropEnabled = true;
+            WithEditor((window, _) =>
+            {
+                var surface = (FrameworkElement)window.Content;
+                var preview = (System.Windows.Controls.Image)window.FindName("PreviewImage");
+                var canvas = (Canvas)window.FindName("CropCanvas");
+                var frame = (System.Windows.Shapes.Rectangle)window.FindName("CropSelectionRect");
+                var tabs = (TabControl)window.FindName("EditorTabs");
+                tabs.SelectedIndex = 2;
+                foreach (var size in new[] { new System.Windows.Size(1100, 650),
+                    new System.Windows.Size(window.MinWidth, window.MinHeight) })
+                {
+                    surface.Measure(size);
+                    surface.Arrange(new Rect(size));
+                    surface.UpdateLayout();
+                    Rect OnScreen(FrameworkElement control) => control.TransformToAncestor(surface)
+                        .TransformBounds(new Rect(control.RenderSize));
+                    Rect image = OnScreen(preview);
+                    Rect tools = OnScreen(tabs);
+                    Assert.True(image.Width > 0 && image.Right <= tools.Left);
+                    Assert.Equal(image, OnScreen(canvas));
+                    Assert.Equal(1.5, frame.StrokeThickness * image.Width / canvas.Width, 5);
+                    Assert.True(tools.Right <= size.Width);
+                }
+            }, 1920, 1080);
+        }
+
+        [Fact]
+        public void ChangingOnlyTheCropReusesThePlainPreview()
+        {
+            WithEditor((window, _) =>
+            {
+                var preview = (System.Windows.Controls.Image)window.FindName("PreviewImage");
+                var original = preview.Source;
+                Assert.NotNull(original);
+                var toggle = (CheckBox)window.FindName("CropEnableCheckBox");
+                toggle.IsChecked = true;
+                Assert.Same(original, preview.Source);
+                ((TextBox)window.FindName("CropWidthTextBox")).Text = "190";
+                toggle.IsChecked = false;
+                Assert.Same(original, preview.Source);
+                var overlay = (CheckBox)window.FindName("OverlayEnableCheckBox");
+                var redraw = (Button)window.FindName("UpdatePreviewButton");
+                ((TextBox)window.FindName("OverlayTextBox")).Text = "test";
+                overlay.IsChecked = true;
+                redraw.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var captioned = preview.Source;
+                Assert.NotSame(original, captioned);
+                overlay.IsChecked = false;
+                redraw.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.NotSame(captioned, preview.Source);
+                var plain = preview.Source;
+                toggle.IsChecked = true;
+                Assert.Same(plain, preview.Source);
+            });
+        }
+
+        [Fact]
+        public void LongOverlayIsClippedToTheSameCropInPreviewAndOnDisk()
+        {
+            _settings.OverlayEnabled = true;
+            _settings.OverlayText = "This caption is longer than the selected area";
+            _settings.CropEnabled = true;
+            _settings.CropX = 40;
+            _settings.CropY = 50;
+            _settings.CropWidth = 60;
+            _settings.CropHeight = 20;
+            WithEditor((window, editor) =>
+            {
+                var preview = (BitmapSource)((System.Windows.Controls.Image)window.FindName("PreviewImage")).Source;
+                byte RedAt(int x, int y)
+                {
+                    var pixel = new byte[4];
+                    preview.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+                    return pixel[2];
+                }
+                Assert.True(RedAt(50, 60) < 200);
+                Assert.Equal(255, RedAt(100, 60));
+                Assert.Equal(255, RedAt(50, 70));
+                Save(window);
+                Assert.True(editor.Saved);
+                using var saved = new Bitmap(Output("SS_20261220_101112.png"));
+                Assert.Equal(RedAt(50, 60), saved.GetPixel(10, 10).R);
+                Assert.Equal(RedAt(99, 69), saved.GetPixel(59, 19).R);
             });
         }
 
