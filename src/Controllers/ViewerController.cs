@@ -1,15 +1,24 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Diagnostics;
 using System.Runtime.Serialization.Json;
 using PowerShot.Models;
-
+using PowerShot.Utils;
 
 namespace PowerShot.Controllers
 {
     public static class ViewerController
     {
+        private const string FolderDataMarker = "\"[[FOLDER_DATA]]\"";
+        private static readonly string[] ImageExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".gif" };
+
+        internal static bool SupportsPreview(string path)
+        {
+            return Array.IndexOf(ImageExtensions, Path.GetExtension(path).ToLowerInvariant()) >= 0;
+        }
+
         public static void Run(string projectDir, bool requireExisting = false)
         {
             OpenPage(BuildStandalonePage(projectDir, requireExisting));
@@ -30,34 +39,39 @@ namespace PowerShot.Controllers
             if (!File.Exists(templatePath))
                 throw new FileNotFoundException("viewer_template.html が見つかりません。", templatePath);
 
+            string template = File.ReadAllText(templatePath);
+            if (!template.Contains(FolderDataMarker))
+                throw new InvalidDataException("viewer_template.html に画像一覧の挿入位置が見つかりません。");
+
             string folder = SettingsManager.ResolveSaveFolder(srcDir, saveFolder);
-            FolderNode rootNode = ScanDirectory(Directory.CreateDirectory(folder));
-            string json;
-            using (var ms = new MemoryStream())
+            var root = ScanDirectory(Directory.CreateDirectory(folder));
+            string html = template.Replace(FolderDataMarker, Serialize(root));
+            string path = Path.Combine(srcDir, ".powershot_viewer.html");
+            StagedFile.Write(path, stream =>
             {
-                var serializer = new DataContractJsonSerializer(typeof(FolderNode));
-                serializer.WriteObject(ms, rootNode);
-                json = Encoding.UTF8.GetString(ms.ToArray());
-            }
-
-            string html = File.ReadAllText(templatePath).Replace("\"[[FOLDER_DATA]]\"", json);
-            string outPath = Path.Combine(srcDir, ".powershot_viewer.html");
-            if (File.Exists(outPath))
+                using (var writer = new StreamWriter(stream, Encoding.UTF8)) writer.Write(html);
+            }, temporary =>
             {
-                File.SetAttributes(outPath, FileAttributes.Normal);
-                File.Delete(outPath);
-            }
+                File.SetAttributes(temporary, FileAttributes.Hidden);
+                StagedFile.ReplaceOrCreate(temporary, path);
+            });
+            return path;
+        }
 
-            File.WriteAllText(outPath, html, Encoding.UTF8);
-            File.SetAttributes(outPath, FileAttributes.Hidden);
-            return outPath;
+        private static string Serialize(FolderNode root)
+        {
+            using (var stream = new MemoryStream())
+            {
+                new DataContractJsonSerializer(typeof(FolderNode)).WriteObject(stream, root);
+                return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
+            }
         }
 
         internal static void OpenPage(string path)
         {
             using (Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })) { }
         }
-        
+
         private static string FileUrl(string path)
         {
             // Escape literal percent sequences and fragments before parsing a Unicode file URI.
@@ -66,41 +80,38 @@ namespace PowerShot.Controllers
             return new Uri(prefix + escaped).AbsoluteUri;
         }
 
-        private static FolderNode ScanDirectory(DirectoryInfo dir)
+        internal static FolderNode ScanDirectory(DirectoryInfo dir)
         {
             FolderNode node = new FolderNode
             {
                 Name = dir.Name,
                 Path = FileUrl(dir.FullName)
             };
-            
-            try
+
+            // A failed root scan must not replace the last page with an empty one.
+            // Finish enumerating each parent before descending into its children.
+            foreach (var childDir in dir.GetDirectories())
             {
-                foreach (var childDir in dir.GetDirectories())
+                try { node.Children.Add(ScanDirectory(childDir)); }
+                catch (Exception ex)
                 {
-                    node.Children.Add(ScanDirectory(childDir));
-                }
-                
-                foreach (var file in dir.GetFiles("*.*"))
-                {
-                    string ext = file.Extension.ToLower();
-                    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".gif")
-                    {
-                        node.Files.Add(new FileItem
-                        {
-                            Name = file.Name,
-                            Path = FileUrl(file.FullName),
-                            Date = file.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"),
-                            Size = file.Length
-                        });
-                    }
+                    // Keep accessible siblings when one child disappears or denies access.
+                    if (!(ex is IOException) && !(ex is UnauthorizedAccessException)) throw;
+                    Console.WriteLine("  [Warn] サブフォルダを読み込めません: " + ex.Message);
                 }
             }
-            catch (Exception ex)
+
+            foreach (var file in dir.EnumerateFiles())
             {
-                Console.WriteLine("  [Error] ディレクトリの走査中にエラーが発生しました: " + ex.Message);
+                if (!SupportsPreview(file.Name)) continue;
+                node.Files.Add(new FileItem
+                {
+                    Name = file.Name,
+                    Path = FileUrl(file.FullName),
+                    Date = file.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                    Size = file.Length
+                });
             }
-            
             return node;
         }
     }
