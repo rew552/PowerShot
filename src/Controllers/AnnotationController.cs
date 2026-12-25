@@ -15,10 +15,11 @@ namespace PowerShot.Controllers
         private readonly Button _undo;
         private readonly Button _redo;
         private readonly TextBlock _nextLabel;
-        private readonly ImageSize _image;
+        private ImageSize _image;
+        private readonly DockPanel _toolbar;
         private readonly Action<bool> _redraw;
         private readonly AnnotationPreview _preview;
-        private readonly AnnotationHistory _history = new AnnotationHistory();
+        private AnnotationHistory _history = new AnnotationHistory();
         private ToggleButton _selected;
         private AnnotationTool _tool;
         private Point _start;
@@ -41,20 +42,16 @@ namespace PowerShot.Controllers
             _undo = (Button)window.FindName("UndoAnnotationButton");
             _redo = (Button)window.FindName("RedoAnnotationButton");
             _nextLabel = (TextBlock)window.FindName("NextAnnotationNumber");
-            var toolbar = (DockPanel)window.FindName("AnnotationToolbar");
+            _toolbar = (DockPanel)window.FindName("AnnotationToolbar");
             var undoLabel = (TextBlock)window.FindName("UndoAnnotationLabel");
             var redoLabel = (TextBlock)window.FindName("RedoAnnotationLabel");
-            toolbar.SizeChanged += (s, e) =>
+            _toolbar.SizeChanged += (s, e) =>
             {
                 // Keep all tools accessible in the 720-pixel editor.
                 undoLabel.Visibility = redoLabel.Visibility = e.NewSize.Width >= 540
                     ? Visibility.Visible : Visibility.Collapsed;
             };
-            if (image.IsEmpty)
-            {
-                toolbar.IsEnabled = false;
-                return;
-            }
+            _toolbar.IsEnabled = !image.IsEmpty;
 
             _canvas.Width = image.Width;
             _canvas.Height = image.Height;
@@ -90,6 +87,17 @@ namespace PowerShot.Controllers
                 e.Handled = true;
             };
             _canvas.LostMouseCapture += (s, e) => CancelDrag();
+        }
+
+        internal void ResetImage(ImageSize image)
+        {
+            Deactivate();
+            _image = image;
+            _canvas.Width = image.Width;
+            _canvas.Height = image.Height;
+            _toolbar.IsEnabled = !image.IsEmpty;
+            _history = new AnnotationHistory();
+            UpdateButtons();
         }
 
         private void BindTool(Window window, string name, AnnotationTool tool)
@@ -277,10 +285,15 @@ namespace PowerShot.Controllers
 
         private void UpdatePreview()
         {
+            UpdateButtons();
+            _redraw(true);
+        }
+
+        private void UpdateButtons()
+        {
             _nextLabel.Text = _history.NextNumber.ToString();
             _undo.IsEnabled = _history.CanUndo;
             _redo.IsEnabled = _history.CanRedo;
-            _redraw(true);
         }
     }
 }

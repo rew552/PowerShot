@@ -16,7 +16,8 @@ namespace PowerShot.Controllers
     {
         private readonly Window _window;
         private readonly string _scriptDir;
-        private readonly SavedImageSource _source;
+        private SavedImageSource _source;
+        private readonly ViewerController _viewer;
         private string _rootBoundary;
         private readonly ListView _explorerListView;
         private readonly DispatcherTimer _folderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
@@ -32,11 +33,16 @@ namespace PowerShot.Controllers
 
         internal FileNameComposer Names { get; private set; }
         internal string CurrentDirectory { get; private set; }
+        internal string OutputDirectory
+        {
+            get { return _viewer != null && _source != null ? Path.GetDirectoryName(_source.FullPath) : CurrentDirectory; }
+        }
         internal FileSystemWatcher Watcher { get; private set; }
 
         internal SaveDestinationController(Window window, string scriptDir, string saveFolder,
-            SessionState session, SavedImageSource source, DateTime capturedAt)
+            SessionState session, SavedImageSource source, DateTime capturedAt, ViewerController viewer = null)
         {
+            _viewer = viewer;
             _window = window;
             _scriptDir = scriptDir;
             _source = source;
@@ -53,12 +59,24 @@ namespace PowerShot.Controllers
             _newFolderNameTextBox = (TextBox)_window.FindName("NewFolderNameTextBox");
             _createFolderButton = (Button)_window.FindName("CreateFolderButton");
             _cancelFolderButton = (Button)_window.FindName("CancelFolderButton");
-            Names = new FileNameComposer(window, capturedAt, () => CurrentDirectory);
+            Names = new FileNameComposer(window, capturedAt, () => OutputDirectory);
             Names.Initialize(session, source == null ? null : source.FullPath);
             BindEvents();
             UpdatePathDisplay();
             WatchDirectory();
-            RefreshExplorer();
+            if (_viewer == null) RefreshExplorer();
+        }
+
+        internal void SetViewerSource(SavedImageSource source)
+        {
+            _source = source;
+            var file = source == null ? null : source.FullPath;
+            Names.Initialize(new SessionState
+            {
+                LastFormat = file == null || Path.GetExtension(file).Equals(".png", StringComparison.OrdinalIgnoreCase)
+                    ? "png" : "jpg"
+            }, file, DateTime.Now);
+            UpdateDeleteButton();
         }
 
         private void BindEvents()
@@ -71,7 +89,8 @@ namespace PowerShot.Controllers
             _explorerListView.MouseDoubleClick += ExplorerListView_MouseDoubleClick;
             _explorerListView.KeyDown += ExplorerListView_KeyDown;
             _explorerListView.SelectionChanged += ExplorerListView_SelectionChanged;
-            _explorerListView.PreviewMouseLeftButtonUp += ExplorerListView_PreviewMouseLeftButtonUp;
+            if (_viewer == null)
+                _explorerListView.PreviewMouseLeftButtonUp += ExplorerListView_PreviewMouseLeftButtonUp;
             BindNameMenu();
 
             if (_newFolderButton != null) _newFolderButton.Click += NewFolderButton_Click;
@@ -123,18 +142,19 @@ namespace PowerShot.Controllers
             return target.StartsWith(_rootBoundary + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
         }
 
-        private void NavigateToDirectory(string path)
+        internal void NavigateToDirectory(string path)
         {
             if (CanNavigateTo(path)) SetCurrentDirectory(path);
         }
 
         private void SetCurrentDirectory(string path)
         {
+            if (_viewer != null && !_viewer.LeaveFolder()) return;
             CurrentDirectory = path;
             UpdatePathDisplay();
             WatchDirectory();
             RefreshExplorer();
-            Names.RefreshIfAutomatic();
+            if (_viewer == null) Names.RefreshIfAutomatic();
         }
 
         private void UpdatePathDisplay()
@@ -153,6 +173,7 @@ namespace PowerShot.Controllers
             try
             {
                 Watcher = new FileSystemWatcher(CurrentDirectory);
+                if (_viewer != null) Watcher.IncludeSubdirectories = _viewer.IncludeSubfolders;
                 Watcher.Created += OnDirectoryChanged;
                 Watcher.Deleted += OnDirectoryChanged;
                 Watcher.Renamed += OnDirectoryChanged;
@@ -200,6 +221,11 @@ namespace PowerShot.Controllers
         internal bool RefreshExplorer()
         {
             _folderTimer.Stop();
+            if (_viewer != null)
+            {
+                _viewer.Refresh();
+                return false;
+            }
             var error = (TextBlock)_window.FindName("ExplorerError");
             var items = new List<ExplorerItem>();
             try
@@ -216,13 +242,6 @@ namespace PowerShot.Controllers
 
                 SetItems(items);
                 error.Visibility = Visibility.Collapsed;
-                var view = _explorerListView.View as GridView;
-                if (view != null && view.Columns.Count > 0)
-                {
-                    view.Columns[0].Width = 0;
-                    view.Columns[0].Width = double.NaN;
-                    _window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(FitNameColumn));
-                }
                 return true;
             }
             catch (Exception ex)
@@ -236,7 +255,7 @@ namespace PowerShot.Controllers
             }
         }
 
-        private void SetItems(List<ExplorerItem> items)
+        internal void SetItems(List<ExplorerItem> items)
         {
             var selected = _explorerListView.SelectedItems.Cast<ExplorerItem>()
                 .ToDictionary(item => item.FullPath);
@@ -248,17 +267,41 @@ namespace PowerShot.Controllers
                 {
                     ExplorerItem previous;
                     if (!selected.TryGetValue(item.FullPath, out previous)) continue;
-                    item.CaptureIdentity();
-                    if (item.Matches(previous)) _explorerListView.SelectedItems.Add(item);
+                    // Filtering can reuse the same row. Never overwrite its original identity.
+                    if (item != previous)
+                    {
+                        item.CaptureIdentity();
+                        if (!item.Matches(previous)) continue;
+                    }
+                    if (_viewer != null) _explorerListView.SelectedItem = item;
+                    else _explorerListView.SelectedItems.Add(item);
                 }
             }
             finally { _restoringSelection = false; }
+            var view = _explorerListView.View as GridView;
+            if (view != null && view.Columns.Count > 0)
+            {
+                if (_viewer == null)
+                {
+                    view.Columns[0].Width = 0;
+                    view.Columns[0].Width = double.NaN;
+                }
+                _window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(FitNameColumn));
+            }
         }
 
         private void FitNameColumn()
         {
             var view = _explorerListView.View as GridView;
             if (view == null || view.Columns.Count < 2) return;
+            // Virtualized rows may not be measured when the column headers are sized.
+            if (_viewer != null)
+            {
+                const double dateWidth = 122;
+                view.Columns[1].Width = dateWidth;
+                view.Columns[0].Width = Math.Max(120, _explorerListView.ActualWidth - dateWidth - 23);
+                return;
+            }
             double available = _explorerListView.ActualWidth - view.Columns[1].ActualWidth - 30;
             if (available > 0 && view.Columns[0].ActualWidth > available)
                 view.Columns[0].Width = available;
@@ -292,7 +335,7 @@ namespace PowerShot.Controllers
 
             if (item.IsDirectory)
                 NavigateToDirectory(item.FullPath);
-            else
+            else if (_viewer == null)
                 PreviewLauncher.Show(_scriptDir, _window, item.FullPath);
         }
 
@@ -302,14 +345,21 @@ namespace PowerShot.Controllers
                 foreach (ExplorerItem added in e.AddedItems) added.CaptureIdentity();
 
             int count = _explorerListView.SelectedItems.Count;
-            if (_deleteButton != null)
-                _deleteButton.IsEnabled = count > 0 && !ContainsSource(_explorerListView.SelectedItems.Cast<ExplorerItem>());
+            UpdateDeleteButton();
 
             if (_restoringSelection || count != 1) return;
             var item = _explorerListView.SelectedItem as ExplorerItem;
             if (item == null || item.IsDirectory) return;
 
-            Names.ApplyFromFileName(item.Name);
+            if (_viewer != null) _viewer.SelectImage(item);
+            else Names.ApplyFromFileName(item.Name);
+        }
+
+        internal void UpdateDeleteButton()
+        {
+            if (_deleteButton != null)
+                _deleteButton.IsEnabled = _explorerListView.SelectedItems.Count > 0 &&
+                    !ContainsProtectedItem(_explorerListView.SelectedItems.Cast<ExplorerItem>());
         }
 
         // --- Folder Management ---
@@ -384,20 +434,22 @@ namespace PowerShot.Controllers
             if (!e.IsRepeat) DeleteButton_Click(sender, e);
         }
 
-        private bool ContainsSource(IEnumerable<ExplorerItem> items)
+        private bool ContainsProtectedItem(IEnumerable<ExplorerItem> items)
         {
-            return _source != null && items.Any(_source.Protects);
+            return items.Any(item => _viewer != null && !item.IsDirectory
+                ? !_viewer.CanRecyclePreview(item)
+                : _source != null && _source.Protects(item));
         }
 
         private void DeleteButton_Click(object sender, RoutedEventArgs e)
         {
             var selectedItems = _explorerListView.SelectedItems.Cast<ExplorerItem>().ToList();
-            if (selectedItems.Count == 0 || ContainsSource(selectedItems)) return;
+            if (selectedItems.Count == 0 || ContainsProtectedItem(selectedItems)) return;
 
             const int displayLimit = 5;
             string msg = string.Format("選択した {0} 件をごみ箱に移動しますか？\n\n", selectedItems.Count) +
                 string.Join("\n", selectedItems.Take(displayLimit).Select(item =>
-                    (item.IsDirectory ? "[フォルダ] " : "") + item.Name));
+                    (item.IsDirectory ? "[フォルダ] " : "") + item.DisplayName));
             if (selectedItems.Count > displayLimit) msg += "\nほか " + (selectedItems.Count - displayLimit) + " 件";
             if (selectedItems.Any(item => item.IsDirectory)) msg += "\n\nフォルダ内の項目もすべて移動します。";
 
@@ -407,7 +459,7 @@ namespace PowerShot.Controllers
 
             try
             {
-                if (selectedItems.Any(item => !item.IsCurrent()))
+                if (ContainsProtectedItem(selectedItems) || selectedItems.Any(item => !item.IsCurrent()))
                     throw new IOException("選択時と同じ項目か確認できないため、移動を中止しました。一覧を確認してください。");
 
                 RecycleBin.Move(selectedItems, new System.Windows.Interop.WindowInteropHelper(_window).Handle);

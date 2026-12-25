@@ -15,7 +15,8 @@ namespace PowerShot.Controllers
         private readonly TextBox _textBox;
         private readonly ComboBox _textPositionBox;
         private readonly Button _updatePreviewButton;
-        private readonly AppSettings _settings;
+        private AppSettings _settings;
+        private bool _loading;
         private readonly Action _onChanged;
         private readonly Action _onPreviewRequested;
 
@@ -39,11 +40,7 @@ namespace PowerShot.Controllers
         {
             if (_settings == null) return;
 
-            if (_enableBox != null) _enableBox.IsChecked = _settings.OverlayEnabled;
-            if (_embedSysInfoBox != null) _embedSysInfoBox.IsChecked = _settings.EmbedSysInfo;
-            if (_textBox != null) _textBox.Text = _settings.OverlayText;
-            ComboBoxHelper.SetSelectedByTag(_sysInfoPositionBox, _settings.SysInfoPosition);
-            ComboBoxHelper.SetSelectedByTag(_textPositionBox, _settings.OverlayTextPosition);
+            ResetImage(_settings);
             if (_textBox != null) _textBox.TextChanged += OnSettingsChanged;
             if (_enableBox != null) _enableBox.Click += OnSettingsChanged;
             if (_embedSysInfoBox != null) _embedSysInfoBox.Click += OnSettingsChanged;
@@ -52,8 +49,24 @@ namespace PowerShot.Controllers
             if (_updatePreviewButton != null) _updatePreviewButton.Click += OnUpdatePreviewClicked;
         }
 
+        internal void ResetImage(AppSettings settings)
+        {
+            _loading = true;
+            try
+            {
+                _settings = settings;
+                if (_enableBox != null) _enableBox.IsChecked = settings.OverlayEnabled;
+                if (_embedSysInfoBox != null) _embedSysInfoBox.IsChecked = settings.EmbedSysInfo;
+                if (_textBox != null) _textBox.Text = settings.OverlayText;
+                ComboBoxHelper.SetSelectedByTag(_sysInfoPositionBox, settings.SysInfoPosition);
+                ComboBoxHelper.SetSelectedByTag(_textPositionBox, settings.OverlayTextPosition);
+            }
+            finally { _loading = false; }
+        }
+
         private void OnSettingsChanged(object sender, RoutedEventArgs e)
         {
+            if (_loading) return;
             SyncSettings();
             _onChanged();
         }

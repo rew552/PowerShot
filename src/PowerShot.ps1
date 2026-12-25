@@ -2,7 +2,7 @@
 # PowerShot v4.0 - PowerShell Launcher & Session Manager
 # ============================================================
 
-param([switch]$StartInTray)
+param([switch]$StartInTray, [switch]$Viewer)
 
 # The tray launcher has no interactive console. Keep startup failures visible.
 $ErrorActionPreference = 'Stop'
@@ -18,6 +18,7 @@ if ($StartInTray) {
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = Join-Path $PSHOME 'powershell.exe'
     $start.Arguments = '-NoLogo -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
+    if ($Viewer) { $start.Arguments += ' -Viewer' }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     [System.Diagnostics.Process]::Start($start).Dispose()
@@ -63,4 +64,8 @@ if (-not ('PowerShot.App.Program' -as [type])) {
     }
 }
 
-[PowerShot.App.Program]::Run($PSScriptRoot)
+if ($Viewer) {
+    [PowerShot.App.Program]::RunViewer($PSScriptRoot)
+} else {
+    [PowerShot.App.Program]::Run($PSScriptRoot)
+}

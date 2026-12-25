@@ -2,7 +2,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using PowerShot.Utils;
 using Wpf = System.Windows;
@@ -13,8 +12,7 @@ namespace PowerShot.App
     {
         private const string ViewerLabel = "ビューアを開く(&V)";
         private readonly ClipboardWatcher _watcher;
-        private readonly Func<string> _buildPage;
-        private readonly Action<string> _openPage;
+        private readonly Action _openViewer;
         private readonly Icon _active = CreateIcon(false);
         private readonly Icon _paused = CreateIcon(true);
         private readonly ContextMenuStrip _menu = new ContextMenuStrip { ShowImageMargin = false };
@@ -24,12 +22,11 @@ namespace PowerShot.App
 
         internal NotifyIcon Notification { get; private set; }
 
-        public TrayIcon(ClipboardWatcher watcher, Func<string> buildPage, Action<string> openPage, Action exit,
+        public TrayIcon(ClipboardWatcher watcher, Action openViewer, Action exit,
             Func<string, string> chooseImage = null)
         {
             _watcher = watcher;
-            _buildPage = buildPage;
-            _openPage = openPage;
+            _openViewer = openViewer;
 
             var edit = new ToolStripMenuItem("画像を開いて編集(&O)") { Name = "OpenImage" };
             _menu.Opening += (s, e) => edit.Enabled = !_watcher.IsEditing;
@@ -90,28 +87,11 @@ namespace PowerShot.App
             _monitor.Text = paused ? "監視を再開(&P)" : "監視を一時停止(&P)";
         }
 
-        private async void OpenViewer()
+        private void OpenViewer()
         {
-            if (_disposed || !_viewer.Enabled) return;
-            _viewer.Enabled = false;
-            _viewer.Text = "ビューアを準備中…";
-            try
-            {
-                string path = await Task.Run(_buildPage);
-                if (!_disposed) _openPage(path);
-            }
-            catch (Exception ex)
-            {
-                if (!_disposed) ShowError("ビューアを開けませんでした。", ex);
-            }
-            finally
-            {
-                if (!_disposed)
-                {
-                    _viewer.Text = ViewerLabel;
-                    _viewer.Enabled = true;
-                }
-            }
+            if (_disposed) return;
+            try { _openViewer(); }
+            catch (Exception ex) { ShowError("ビューアを開けませんでした。", ex); }
         }
 
         internal static Wpf.MessageBoxResult ShowMessage(string text, Wpf.MessageBoxButton buttons,

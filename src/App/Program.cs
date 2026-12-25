@@ -38,6 +38,37 @@ namespace PowerShot.App
             }
         }
 
+        // Standalone viewing neither starts clipboard monitoring nor creates a settings file.
+        public static void RunViewer(string scriptPath)
+        {
+            ConfigureDpiAwareness();
+            bool retry = false;
+            AppSettings settings;
+            while (true)
+            {
+                try
+                {
+                    settings = LoadViewerSettings(scriptPath, retry);
+                    break;
+                }
+                catch (SettingsLoadException ex)
+                {
+                    if (System.Windows.Forms.MessageBox.Show(
+                        ex.Message + "\n\n設定を修正するか、PowerShot 本体で保存先を選び直してください。",
+                        "PowerShot ビューア", System.Windows.Forms.MessageBoxButtons.RetryCancel,
+                        System.Windows.Forms.MessageBoxIcon.Warning) != System.Windows.Forms.DialogResult.Retry) return;
+                    retry = true;
+                }
+            }
+            new ViewerController(scriptPath, settings).Window.ShowDialog();
+        }
+
+        internal static AppSettings LoadViewerSettings(string scriptPath, bool retry)
+        {
+            return SettingsManager.Load(Path.Combine(scriptPath, "settings.json"),
+                retry ? MissingSettings.ReportError : MissingSettings.UseDefaults);
+        }
+
         private static void RunInternal(string scriptPath)
         {
             ConfigureDpiAwareness();
@@ -69,9 +100,23 @@ namespace PowerShot.App
                 }
             }
 
+            Window viewer = null;
+            Action showViewer = () =>
+            {
+                if (viewer == null)
+                {
+                    viewer = new ViewerController(scriptPath, settings).Window;
+                    viewer.Closed += (s, e) => viewer = null;
+                    viewer.Show();
+                }
+                else
+                {
+                    if (viewer.WindowState == WindowState.Minimized) viewer.WindowState = WindowState.Maximized;
+                    viewer.Activate();
+                }
+            };
             using (var watcher = new ClipboardWatcher(scriptPath, settings, _session))
-            using (var tray = new TrayIcon(watcher, () => ViewerController.BuildPage(scriptPath, settings.SaveFolder),
-                ViewerController.OpenPage, () => RequestExit(app, watcher)))
+            using (var tray = new TrayIcon(watcher, showViewer, () => RequestExit(app, watcher, viewer)))
             {
                 watcher.Start();
                 tray.Notification.Visible = true;
@@ -80,7 +125,7 @@ namespace PowerShot.App
                 ConsoleCancelEventHandler cancel = (sender, e) =>
                 {
                     e.Cancel = true;
-                    app.Dispatcher.BeginInvoke(new Action(() => RequestExit(app, watcher)));
+                    app.Dispatcher.BeginInvoke(new Action(() => RequestExit(app, watcher, viewer)));
                 };
                 Console.CancelKeyPress += cancel;
                 try { app.Run(); }
@@ -133,13 +178,19 @@ namespace PowerShot.App
             }
         }
 
-        private static void RequestExit(Application app, ClipboardWatcher watcher)
+        private static void RequestExit(Application app, ClipboardWatcher watcher, Window viewer)
         {
             if (watcher.IsEditing && TrayIcon.ShowMessage(
                 "画像を編集中です。保存せずに PowerShot を終了しますか？",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
 
+            // Application.Shutdown ignores Closing cancellation. Let the viewer veto exit first.
+            if (viewer != null)
+            {
+                viewer.Close();
+                if (viewer.IsVisible) return;
+            }
             app.Shutdown();
         }
     }

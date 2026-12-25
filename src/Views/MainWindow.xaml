@@ -183,6 +183,9 @@
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="border" Property="Background" Value="#005A9E"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Opacity" Value="0.4"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -350,6 +353,9 @@
                                 <Setter TargetName="ToolBorder" Property="Background" Value="#164361"/>
                                 <Setter TargetName="ToolBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ToolBorder" Property="Opacity" Value="0.4"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -392,6 +398,9 @@
                                 <Setter TargetName="border" Property="Background" Value="#3E3E42"/>
                                 <Setter Property="Foreground" Value="#F1F1F1"/>
                             </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Opacity" Value="0.45"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -426,6 +435,13 @@
                            Foreground="#F4C374" FontSize="12" TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center" Visibility="Collapsed"/>
                 <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <StackPanel x:Name="ViewerZoom" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                        <Button x:Name="ZoomOut" Content="−" Style="{StaticResource SecondaryButton}" Width="30" Padding="2" ToolTip="縮小" AutomationProperties.Name="縮小"/>
+                        <TextBlock x:Name="ZoomLevel" Foreground="#E1E1E1" MinWidth="54" VerticalAlignment="Center" TextAlignment="Center"/>
+                        <Button x:Name="ZoomIn" Content="＋" Style="{StaticResource SecondaryButton}" Width="30" Padding="2" ToolTip="拡大" AutomationProperties.Name="拡大"/>
+                        <Button x:Name="FitImage" Content="全体表示" Style="{StaticResource SecondaryButton}" Margin="6,0,0,0" Padding="10,3"
+                                ToolTip="ホイールで拡大・縮小、ドラッグで移動。注釈や切り抜き中は中ボタンで移動"/>
+                    </StackPanel>
                     <Button x:Name="SettingsToolButton" 
                             Width="45" Content="⚙" FontSize="{StaticResource FontSizeLarge}" 
                             Style="{StaticResource SettingsToolButtonStyle}" VerticalAlignment="Stretch"/>
@@ -552,6 +568,10 @@
                     </Canvas>
                 </Border>
         
+                <TextBlock x:Name="ViewerMessage" Grid.Column="0" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed"
+                           VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#CCCCCC"
+                           FontSize="14" Margin="24" TextWrapping="Wrap" TextAlignment="Center"/>
+
                 <!-- ===== RIGHT COLUMN: Explorer + Form ===== -->
                 <TabControl x:Name="EditorTabs" Grid.Column="1" Grid.RowSpan="2" Style="{StaticResource DarkTabControl}" Margin="8,4,0,0">
                     <TabItem Header="💾 保存" Style="{StaticResource DarkTabItem}">
@@ -560,13 +580,14 @@
                         <RowDefinition Height="Auto"/>   <!-- Row 1: File Explorer + Buttons -->
                         <RowDefinition Height="Auto"/>   <!-- Row 2: Back + Address bar -->
                         <RowDefinition Height="Auto"/>   <!-- New Folder Panel -->
+                        <RowDefinition Height="Auto"/>   <!-- Viewer search -->
                         <RowDefinition Height="*"/>      <!-- Explorer ListView -->
                         <RowDefinition Height="Auto"/>   <!-- Input Form -->
                     </Grid.RowDefinitions>
         
                     <!-- Row 1: Title and Action Buttons -->
                     <Grid Grid.Row="0" Margin="0,0,0,4">
-                        <TextBlock Text="File Explorer" 
+                        <TextBlock x:Name="ExplorerTitle" Text="File Explorer"
                                    Foreground="#888888" 
                                    FontFamily="Yu Gothic UI, Segoe UI"
                                    FontSize="{StaticResource FontSizeBase}" 
@@ -576,7 +597,17 @@
                         
                         <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
                             <Button x:Name="NewFolderButton" Style="{StaticResource SecondaryButton}" Content="📁作成" ToolTip="新しいフォルダを作成" Padding="22,4" Margin="0,0,8,0"/>
-                            <Button x:Name="DeleteButton" Style="{StaticResource SecondaryButton}" Content="🗑️ ごみ箱へ" Foreground="#F44747" ToolTip="選択した項目をごみ箱に移動 (Delete)" Padding="14,4" IsEnabled="False"/>
+                            <Button x:Name="DeleteButton" Content="🗑️ ごみ箱へ" ToolTip="選択した項目をごみ箱に移動 (Delete)" Padding="14,4" IsEnabled="False">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                        <Style.Triggers>
+                                            <Trigger Property="IsEnabled" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
                         </StackPanel>
                     </Grid>
         
@@ -619,8 +650,43 @@
                         </DockPanel>
                     </Border>
         
+                    <Grid x:Name="ViewerFilter" Grid.Row="3" Visibility="Collapsed" Margin="0,0,0,6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <DockPanel>
+                            <ComboBox x:Name="ViewerSort" DockPanel.Dock="Right" Width="108" Margin="6,0,0,0"
+                                      Style="{StaticResource DarkComboBox}" SelectedIndex="0" AutomationProperties.Name="並び順">
+                                <ComboBoxItem Content="名前順"/>
+                                <ComboBoxItem Content="名前の逆順"/>
+                                <ComboBoxItem Content="新しい順"/>
+                                <ComboBoxItem Content="古い順"/>
+                            </ComboBox>
+                            <Grid>
+                                <TextBox x:Name="ViewerSearch" Style="{StaticResource DarkTextBox}" AutomationProperties.Name="ファイル名で検索"/>
+                                <TextBlock Text="ファイル名で検索" Foreground="#AAAAAA" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Text, ElementName=ViewerSearch}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </DockPanel>
+                        <CheckBox Grid.Row="1" x:Name="IncludeSubfolders" Content="サブフォルダを含める"
+                                  Style="{StaticResource DarkCheckBox}" HorizontalAlignment="Left" Margin="0,6,0,0"/>
+                        <TextBlock Grid.Row="1" x:Name="ViewerCount" HorizontalAlignment="Right" Margin="0,6,0,0"
+                                   VerticalAlignment="Center" Foreground="#AAAAAA"/>
+                    </Grid>
+
                     <ListView x:Name="ExplorerListView"
-                              Grid.Row="3"
+                              Grid.Row="4"
                               Background="#1E1E1E"
                               BorderBrush="{StaticResource BorderBrush}"
                               BorderThickness="1"
@@ -672,10 +738,10 @@
                                 <GridViewColumn Header="名前" Width="Auto">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
-                                            <StackPanel Orientation="Horizontal" Margin="6,4">
+                                            <DockPanel Margin="6,4" ToolTip="{Binding FullPath}">
                                                 <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
-                                            </StackPanel>
+                                                <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                            </DockPanel>
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
                                 </GridViewColumn>
@@ -689,11 +755,11 @@
                             </GridView>
                         </ListView.View>
                     </ListView>
-                    <TextBlock x:Name="ExplorerError" Grid.Row="3" Visibility="Collapsed"
+                    <TextBlock x:Name="ExplorerError" Grid.Row="4" Visibility="Collapsed"
                                TextWrapping="Wrap" Foreground="#F4C374" Margin="10,30,10,8"/>
         
                     <!-- Input Form -->
-                    <Border Grid.Row="4"
+                    <Border x:Name="SaveFields" Grid.Row="5"
                             Background="#2D2D30"
                             BorderBrush="#3F3F46"
                             BorderThickness="1"
