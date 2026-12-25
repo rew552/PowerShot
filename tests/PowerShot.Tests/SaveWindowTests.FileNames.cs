@@ -32,6 +32,44 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void LargeSequenceNeverWrapsToANegativeNameAndRechecksAfterAConflict()
+        {
+            _session.LastPrefix = "記録";
+            File.WriteAllText(Output("記録_2147483647.png"), "before");
+            WithEditor((window, editor) =>
+            {
+                var preview = (TextBlock)window.FindName("FileNamePreview");
+                Assert.Equal("記録_2147483648.png", preview.Text);
+                File.WriteAllText(Output(preview.Text), "other");
+                Save(window);
+                Assert.False(editor.Saved);
+                Assert.Equal("記録_2147483649.png", preview.Text);
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.True(File.Exists(Output("記録_2147483649.png")));
+                Assert.Equal("other", File.ReadAllText(Output("記録_2147483648.png")));
+            });
+        }
+
+        [Fact]
+        public void AutomaticNumberUsesOrdinalCaseMatchingEvenWithTurkishCulture()
+        {
+            File.WriteAllText(Output("IMAGE_002.PNG"), "before");
+            _session.LastPrefix = "image";
+            WithEditor((window, editor) =>
+            {
+                var previous = System.Globalization.CultureInfo.CurrentCulture;
+                try
+                {
+                    System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("tr-TR");
+                    RefreshList(window);
+                    Assert.Equal("image_003.png", ((TextBlock)window.FindName("FileNamePreview")).Text);
+                }
+                finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
+            });
+        }
+
+        [Fact]
         public void SelectingAndClearingAFileKeepsTheTypedNameAndNextSessionPrefix()
         {
             File.WriteAllText(Output("記録_014.png"), "existing");
@@ -228,6 +266,28 @@ namespace PowerShot.Tests
             });
         }
 
+        private static void DoubleClick(ListView list, DependencyObject source)
+        {
+            list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = Control.MouseDoubleClickEvent, Source = source });
+        }
+
+        [Fact]
+        public void DoubleClickingEmptySpaceDoesNotEnterThePreviouslySelectedFolder()
+        {
+            Directory.CreateDirectory(Output("sub"));
+            WithEditor((window, _) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                list.SelectedIndex = 0;
+                DoubleClick(list, list);
+                Assert.Equal(_settings.SaveFolder, ((TextBlock)window.FindName("PathDisplay")).ToolTip);
+                var row = ExplorerRow(window, "sub");
+                DoubleClick(list, row);
+                Assert.Equal(Output("sub"), ((TextBlock)window.FindName("PathDisplay")).ToolTip);
+            });
+        }
+
         [Theory]
         [InlineData(false, "手順_009.png")]
         [InlineData(true, "手順_007.png")]
@@ -241,8 +301,7 @@ namespace PowerShot.Tests
                 if (manual) ((TextBox)window.FindName("SequenceTextBox")).Text = "007";
                 var list = (ListView)window.FindName("ExplorerListView");
                 list.SelectedIndex = 0;
-                list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-                    { RoutedEvent = Control.MouseDoubleClickEvent });
+                DoubleClick(list, ExplorerRow(window, "sub"));
                 Assert.Equal(folder, ((TextBlock)window.FindName("PathDisplay")).ToolTip);
                 Assert.Equal(expected, ((TextBlock)window.FindName("FileNamePreview")).Text);
             });

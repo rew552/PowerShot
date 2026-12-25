@@ -455,8 +455,7 @@ namespace PowerShot.Tests
 
                 // Simulate a lost event followed by the real watcher's overflow notification.
                 const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-                var field = typeof(MainWindowController).GetField("_folderWatcher", flags);
-                var watcher = Assert.IsType<FileSystemWatcher>(field.GetValue(editor));
+                var watcher = Assert.IsType<FileSystemWatcher>(editor.Destination.Watcher);
                 watcher.EnableRaisingEvents = false;
                 File.WriteAllText(Output("手順_018.png"), "missed");
                 watcher.EnableRaisingEvents = true;
@@ -469,6 +468,29 @@ namespace PowerShot.Tests
                 Assert.Equal("017", number.Text);
                 Assert.Equal("手順_017.png", ((TextBlock)window.FindName("FileNamePreview")).Text);
             });
+        }
+
+        [Fact]
+        public void RefreshAndCloseReleaseTheOldFolderWatchers()
+        {
+            int disposed = 0;
+            SaveDestinationController destination = null;
+            WithEditor((window, editor) =>
+            {
+                destination = editor.Destination;
+                var first = Assert.IsType<FileSystemWatcher>(destination.Watcher);
+                first.Disposed += (_, _) => disposed++;
+
+                RefreshList(window);
+                Assert.Equal(1, disposed);
+                var next = Assert.IsType<FileSystemWatcher>(destination.Watcher);
+                Assert.NotSame(first, next);
+                Assert.True(next.EnableRaisingEvents);
+                next.Disposed += (_, _) => disposed++;
+            });
+
+            Assert.Equal(2, disposed);
+            Assert.Null(destination.Watcher);
         }
 
         [Fact]

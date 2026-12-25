@@ -446,9 +446,10 @@ namespace PowerShot.Tests
                     back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Assert.Equal("長い画面名01_編集_001.png", preview.Text);
                     prefix.Text = "自分で決めた名前";
-                    typeof(MainWindowController).GetMethod("NavigateToDirectory",
-                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-                        .Invoke(editor, new object[] { dir });
+                    var list = (ListView)active.FindName("ExplorerListView");
+                var row = ExplorerRow(active, Path.GetFileName(dir));
+                DoubleClick(list, row);
+                Assert.Equal(dir, ((TextBlock)active.FindName("PathDisplay")).ToolTip);
                     RefreshList(active);
                     Assert.Equal("自分で決めた名前_001.png", preview.Text);
                 }

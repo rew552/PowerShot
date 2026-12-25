@@ -32,7 +32,6 @@ namespace PowerShot.Utils
             long jpgQuality, out bool nameConflict)
         {
             nameConflict = false;
-            string tempPath = null;
             try
             {
                 string error = ValidateName(fileName);
@@ -45,22 +44,12 @@ namespace PowerShot.Utils
                     return "同名のファイルまたはフォルダがあります。";
                 }
 
-                // Windows PowerShell 5.1 can reject a longer temporary path even if the final path fits.
-                string tempName = "~" + Path.GetRandomFileName().Replace(".", "");
-                if (tempName.Length > fileName.Length) tempName = tempName.Substring(0, fileName.Length);
-                string candidate = Path.Combine(directory, tempName);
-                using (var stream = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    // Only clean up a file we actually created.
-                    tempPath = candidate;
-                    EncodeImage(bitmap, stream, format, jpgQuality);
-                }
-
+                string path = Path.Combine(directory, fileName);
                 try
                 {
-                    // Same directory, no replacement even if another writer won the race.
-                    File.Move(tempPath, Path.Combine(directory, fileName));
-                    tempPath = null;
+                    // Never replace another writer's image, even after the initial name check.
+                    StagedFile.Write(path, stream => EncodeImage(bitmap, stream, format, jpgQuality),
+                        temporary => File.Move(temporary, path));
                     return null;
                 }
                 catch (IOException)
@@ -72,14 +61,6 @@ namespace PowerShot.Utils
             catch (Exception ex)
             {
                 return string.Format("ファイルの保存に失敗しました:\n{0}", ex.Message);
-            }
-            finally
-            {
-                if (tempPath != null)
-                {
-                    try { File.Delete(tempPath); }
-                    catch (Exception ex) { Console.WriteLine("  [Warn] 一時ファイルの削除に失敗しました: " + ex.Message); }
-                }
             }
         }
 

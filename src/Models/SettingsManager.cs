@@ -5,6 +5,7 @@ using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Threading;
 using System.Xml;
+using PowerShot.Utils;
 
 namespace PowerShot.Models
 {
@@ -71,7 +72,7 @@ namespace PowerShot.Models
                         if (onMissing == MissingSettings.Create)
                         {
                             creatingFile = true;
-                            Write(path, defaults, true, null);
+                            Write(path, defaults, true);
                         }
                         return defaults;
                     }
@@ -189,7 +190,7 @@ namespace PowerShot.Models
         {
             try
             {
-                Write(path, settings, false, null);
+                Write(path, settings, false);
                 return null;
             }
             catch (Exception ex)
@@ -202,7 +203,23 @@ namespace PowerShot.Models
         internal static string Recover(string path, AppSettings settings, byte[] invalidContents)
         {
             if (invalidContents == null) throw new ArgumentNullException("invalidContents");
-            return Write(path, settings, false, invalidContents);
+            string directory = Path.GetDirectoryName(path);
+            string candidate = Path.Combine(directory, RecoveryFileName);
+            if (File.Exists(candidate))
+                throw new IOException("復旧用の一時ファイルが残っています。復旧が完了しているか確認してください。\n" + candidate);
+
+            string backup = Path.ChangeExtension(path, ".bak");
+            while (File.Exists(backup) || Directory.Exists(backup))
+                backup = Path.Combine(directory, Path.ChangeExtension(Path.GetRandomFileName(), ".bak"));
+
+            StagedFile.Write(path, stream => Serialize(stream, settings), temporary =>
+            {
+                // Check write access before renaming. CommitRecovery verifies the file that actually moved.
+                using (var current = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete))
+                    VerifyContents(current, invalidContents);
+                CommitRecovery(path, temporary, backup, invalidContents);
+            }, RecoveryFileName);
+            return backup;
         }
 
         private static void VerifyContents(Stream current, byte[] expected)
@@ -245,47 +262,18 @@ namespace PowerShot.Models
             }
         }
 
-        private static string Write(string path, AppSettings settings, bool createNew, byte[] invalidContents)
+        private static void Write(string path, AppSettings settings, bool createNew)
         {
-            string temporary = null;
-            try
+            StagedFile.Write(path, stream => Serialize(stream, settings), temporary =>
             {
-                string directory = Path.GetDirectoryName(path);
-                string candidate = Path.Combine(directory, invalidContents == null ? Path.GetRandomFileName() : RecoveryFileName);
-                if (invalidContents != null && File.Exists(candidate))
-                    throw new IOException("復旧用の一時ファイルが残っています。復旧が完了しているか確認してください。\n" + candidate);
-                using (var fs = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    temporary = candidate;
-                    var serializer = new DataContractJsonSerializer(typeof(AppSettings));
-                    serializer.WriteObject(fs, settings);
-                }
+                if (createNew) File.Move(temporary, path);
+                else StagedFile.ReplaceOrCreate(temporary, path);
+            });
+        }
 
-                string backup = null;
-                if (invalidContents != null)
-                {
-                    backup = Path.ChangeExtension(path, ".bak");
-                    while (File.Exists(backup) || Directory.Exists(backup))
-                        backup = Path.Combine(directory, Path.ChangeExtension(Path.GetRandomFileName(), ".bak"));
-
-                    // A rename alone could replace a read-only file. Check write access without modifying it.
-                    using (var current = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete))
-                        VerifyContents(current, invalidContents);
-                    CommitRecovery(path, temporary, backup, invalidContents);
-                }
-                else if (createNew || !File.Exists(path)) File.Move(temporary, path);
-                else File.Replace(temporary, path, null);
-                temporary = null;
-                return backup;
-            }
-            finally
-            {
-                if (temporary != null)
-                {
-                    try { File.Delete(temporary); }
-                    catch (Exception ex) { Console.WriteLine("  [Warn] 設定の一時ファイルを削除できません: " + ex.Message); }
-                }
-            }
+        private static void Serialize(Stream stream, AppSettings settings)
+        {
+            new DataContractJsonSerializer(typeof(AppSettings)).WriteObject(stream, settings);
         }
     }
 }
