@@ -5,20 +5,32 @@ using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using PowerShot.Utils;
 
-
 namespace PowerShot.Controllers
 {
     internal static class PreviewLauncher
     {
-        private static readonly string[] SupportedExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".gif" };
+        // Decode the file itself. A URI can resolve literal % sequences or reuse stale cached pixels.
+        internal static BitmapImage LoadImage(string filePath)
+        {
+            using (var stream = File.OpenRead(filePath))
+            {
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = stream;
+                image.EndInit();
+                image.Freeze();
+                return image;
+            }
+        }
 
         public static void Show(string scriptDir, Window owner, string filePath)
         {
-            string ext = Path.GetExtension(filePath).ToLowerInvariant();
-            if (Array.IndexOf(SupportedExtensions, ext) < 0) return;
+            if (!ViewerController.SupportsPreview(filePath)) return;
 
             try
             {
+                var bi = LoadImage(filePath);
                 Window previewWindow = XamlLoader.LoadWindow(scriptDir, "PreviewWindow");
                 if (previewWindow == null)
                 {
@@ -33,13 +45,6 @@ namespace PowerShot.Controllers
                 var previewImage = (System.Windows.Controls.Image)previewWindow.FindName("PreviewImage");
                 var previewTitle = (TextBlock)previewWindow.FindName("PreviewTitle");
 
-                var bi = new BitmapImage();
-                bi.BeginInit();
-                bi.CacheOption = BitmapCacheOption.OnLoad;
-                bi.UriSource = new Uri(filePath, UriKind.Absolute);
-                bi.EndInit();
-                bi.Freeze();
-
                 previewImage.Source = bi;
                 if (previewTitle != null)
                 {
@@ -49,7 +54,7 @@ namespace PowerShot.Controllers
                 // Window sizing based on image and WorkArea
                 double imgW = bi.PixelWidth;
                 double imgH = bi.PixelHeight;
-                
+
                 // Get DPI scale from the owner window
                 PresentationSource source = PresentationSource.FromVisual(owner);
                 double dpiX = 1.0;

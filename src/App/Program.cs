@@ -62,7 +62,7 @@ namespace PowerShot.App
                 MessageBox.Show("保存先を開けません。設定で保存先を選び直してください。\n" + ex.Message,
                     "PowerShot", MessageBoxButton.OK, MessageBoxImage.Warning);
                 Window window = XamlLoader.LoadWindow(scriptPath, "SettingsWindow");
-                if (window == null || !new SettingsWindowController(window, settings, settingsPath, 3).ShowDialog())
+                if (window == null || !new SettingsWindowController(window, settings, settingsPath).ShowDialog())
                 {
                     app.Shutdown();
                     return;
@@ -103,7 +103,7 @@ namespace PowerShot.App
                     var window = XamlLoader.LoadWindow(Path.GetDirectoryName(settingsPath), "SettingsWindow");
                     if (window == null) throw;
                     var replacement = AppSettings.Default();
-                    var dialog = new SettingsWindowController(window, replacement, settingsPath, 3, ex);
+                    var dialog = new SettingsWindowController(window, replacement, settingsPath, ex);
                     showDialog(window);
                     if (dialog.SettingsChanged)
                     {

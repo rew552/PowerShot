@@ -172,7 +172,7 @@ namespace PowerShot.App
                         decoder = new PngBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
                     else
                         decoder = new JpegBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
-                    return BitmapSourceToBitmap(decoder.Frames[0]);
+                    return BitmapInterop.ToBitmap(decoder.Frames[0]);
                 }
                 catch (Exception ex)
                 {
@@ -217,7 +217,7 @@ namespace PowerShot.App
             {
                 var bitmapSource = ReadNewImage(_readSequence(), Clipboard.GetDataObject);
                 if (bitmapSource == null) return;
-                bitmap = BitmapSourceToBitmap(bitmapSource);
+                bitmap = BitmapInterop.ToBitmap(bitmapSource);
             }
             catch (Exception ex)
             {
@@ -285,49 +285,6 @@ namespace PowerShot.App
                         bitmap.Dispose();
                     }
                 }
-                throw;
-            }
-        }
-
-        private static Bitmap BitmapSourceToBitmap(BitmapSource source)
-        {
-            Bitmap bitmap = null;
-            try
-            {
-                int width = source.PixelWidth;
-                int height = source.PixelHeight;
-
-                // Ensure Bgra32 format
-                BitmapSource converted = source;
-                if (source.Format != System.Windows.Media.PixelFormats.Bgra32)
-                {
-                    var converter = new FormatConvertedBitmap();
-                    converter.BeginInit();
-                    converter.Source = source;
-                    converter.DestinationFormat = System.Windows.Media.PixelFormats.Bgra32;
-                    converter.EndInit();
-                    converted = converter;
-                }
-
-                bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                var bmpData = bitmap.LockBits(
-                    new Rectangle(0, 0, width, height),
-                    ImageLockMode.WriteOnly,
-                    System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-
-                try
-                {
-                    converted.CopyPixels(Int32Rect.Empty, bmpData.Scan0, bmpData.Height * bmpData.Stride, bmpData.Stride);
-                }
-                finally
-                {
-                    bitmap.UnlockBits(bmpData);
-                }
-                return bitmap;
-            }
-            catch
-            {
-                if (bitmap != null) bitmap.Dispose();
                 throw;
             }
         }

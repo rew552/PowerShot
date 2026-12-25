@@ -25,48 +25,42 @@ if ($StartInTray) {
 }
 
 # --- Resolve Paths ---
-$scriptPath = Split-Path $MyInvocation.MyCommand.Path -Parent
-$cacheDir = Join-Path $scriptPath ".cache"
-if (-not (Test-Path $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null }
-
-# --- Load WPF and Drawing Assemblies ---
-$assemblies = @("PresentationFramework", "PresentationCore", "WindowsBase", "System.Xaml", "System.Drawing", "System.Windows.Forms")
-foreach ($asm in $assemblies) { Add-Type -AssemblyName $asm }
-
-# --- Recompile Guard & Caching Logic ---
 if (-not ('PowerShot.App.Program' -as [type])) {
-    # Include the shared viewer used by the notification area menu.
-    $csFiles = Get-ChildItem -LiteralPath $scriptPath -Recurse -Filter *.cs
-    
-    if (-not $csFiles) { throw "C# ソースファイルが見つかりません。 $scriptPath" }
+    $compiler = & (Join-Path $PSScriptRoot 'CompilerOptions.ps1')
+    $cacheDir = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot '.cache')).FullName
 
-    # Generate Hash for Caching based on filenames and last modification dates
-    $hashInput = ($csFiles | ForEach-Object { $_.FullName + $_.LastWriteTime.Ticks }) -join "|"
-    $hash = [BitConverter]::ToString(([System.Security.Cryptography.SHA1]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($hashInput)))).Replace("-", "").Substring(0, 12)
-    $cacheDll = Join-Path $cacheDir "PowerShot_$hash.dll"
+    # Extracting an update can preserve both the source length and its timestamp.
+    $hashes = (Get-FileHash -LiteralPath $compiler.LiteralPath -Algorithm SHA256).Hash
+    $inputs = ($compiler.ReferencedAssemblies + $hashes) -join '|'
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($inputs))
+        $key = [BitConverter]::ToString($digest, 0, 8).Replace('-', '')
+    } finally { $sha.Dispose() }
+    $cacheName = "PowerShot_$key.dll"
+    $cacheDll = Join-Path $cacheDir $cacheName
 
-    if (Test-Path $cacheDll) {
-        try {
-            Add-Type -Path $cacheDll -ErrorAction Stop
-        } catch {
-            Remove-Item $cacheDll -Force
-        }
+    if (Test-Path -LiteralPath $cacheDll) {
+        try { Add-Type -LiteralPath $cacheDll }
+        catch { Remove-Item -LiteralPath $cacheDll -Force }
     }
 
-    # If types are still not loaded, compile
     if (-not ('PowerShot.App.Program' -as [type])) {
         Write-Host "Preparing PowerShot (First run or update)..." -ForegroundColor Cyan
-        $refs = @(
-            "PresentationFramework", "PresentationCore", "WindowsBase", "System.Xaml", 
-            "System.Drawing", "System.Windows.Forms", "System.Xml", 
-            "System.Runtime.Serialization", "System", "System.Core"
-        )
-        # Clean up old cache files to keep it tidy
-        Get-ChildItem -LiteralPath $cacheDir -Filter "PowerShot_*.dll" | Remove-Item -Force -ErrorAction SilentlyContinue
-        Add-Type -Path $csFiles.FullName -ReferencedAssemblies $refs -OutputAssembly $cacheDll -OutputType Library
-        Add-Type -Path $cacheDll
+        # Windows PowerShell expands brackets in -OutputAssembly even with -LiteralPath inputs.
+        Push-Location -LiteralPath $cacheDir
+        try {
+            Add-Type @compiler -OutputAssembly $cacheName -OutputType Library
+        } finally {
+            Pop-Location
+        }
+        Add-Type -LiteralPath $cacheDll
+
+        # Retire only old PowerShot assemblies after a successful build.
+        Get-ChildItem -LiteralPath $cacheDir -File -Filter 'PowerShot_*.dll' |
+            Where-Object { $_.FullName -ne $cacheDll -and $_.Name -match '^PowerShot_([0-9a-f]{12}|[0-9a-f]{16})\.dll$' } |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
     }
 }
 
-# --- Launch Application ---
-[PowerShot.App.Program]::Run($scriptPath)
+[PowerShot.App.Program]::Run($PSScriptRoot)

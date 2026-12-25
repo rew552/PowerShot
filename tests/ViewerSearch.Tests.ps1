@@ -40,11 +40,7 @@ Describe 'Viewer folder search' {
         $page = & (Join-Path $PSHOME $exe) -NoProfile -NonInteractive -Command {
             param($source, $outputDir)
             $ErrorActionPreference = 'Stop'
-            $sources = 'Controllers\ViewerController.cs', 'Models\ViewerModels.cs', 'Models\AppSettings.cs', 'Models\SettingsManager.cs'
-            $compiler = @{ Path = @($sources | ForEach-Object { Join-Path $source $_ }) }
-            if ($PSVersionTable.PSEdition -eq 'Desktop') {
-                $compiler.ReferencedAssemblies = 'System.Core', 'System.Xml', 'System.Runtime.Serialization'
-            }
+            $compiler = & (Join-Path $source 'CompilerOptions.ps1') -Viewer
             Add-Type @compiler
             $build = [PowerShot.Controllers.ViewerController].GetMethod('BuildPage', [Reflection.BindingFlags]'Static,NonPublic')
             $build.Invoke($null, [string[]]@($outputDir, 'Images'))

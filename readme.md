@@ -144,6 +144,7 @@ PowerShot/
 ├── powershot-viewer.bat   … 独立型ビューア起動
 └── src/
     ├── PowerShot.ps1      … C# をコンパイルし、次回から DLL を再利用
+    ├── CompilerOptions.ps1 … 本体とビューアのコンパイル対象・参照先
     ├── Viewer.ps1         … ビューアの起動スクリプト
     ├── App/               … 起動・タスクトレイ・クリップボード監視
     ├── Controllers/       … ウィンドウのコントローラ層
@@ -160,6 +161,7 @@ PowerShot/
 - [リリースノート (v3.3)](./docs/CHANGELOG.md)
 - [プロジェクト構成と依存関係](./docs/DEPENDENCIES.md)
 - [技術仕様書 (内部アーキテクチャ)](./docs/ARCHITECTURE.md)
+- [動作確認とテストの実行方法](./docs/TESTING.md)
 - [今後のロードマップ](./docs/ROADMAP.md)
 
 ---

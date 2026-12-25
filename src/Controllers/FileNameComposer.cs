@@ -36,16 +36,14 @@ namespace PowerShot.Controllers
         private bool _sequenceEdited;
         private bool SuggestEditName { get { return _sourcePath != null && !_nameEdited; } }
 
-        public FileNameComposer(TextBox prefixBox, TextBox sequenceBox,
-            ComboBox digitsBox, ComboBox formatBox, TextBlock previewLabel,
-            TextBlock conflictMessage, DateTime capturedAt, Func<string> currentDirectoryProvider)
+        public FileNameComposer(Window window, DateTime capturedAt, Func<string> currentDirectoryProvider)
         {
-            _prefixBox = prefixBox;
-            _sequenceBox = sequenceBox;
-            _digitsBox = digitsBox;
-            _formatBox = formatBox;
-            _previewLabel = previewLabel;
-            _conflictMessage = conflictMessage;
+            _prefixBox = (TextBox)window.FindName("PrefixTextBox");
+            _sequenceBox = (TextBox)window.FindName("SequenceTextBox");
+            _digitsBox = (ComboBox)window.FindName("DigitsComboBox");
+            _formatBox = (ComboBox)window.FindName("FormatComboBox");
+            _previewLabel = (TextBlock)window.FindName("FileNamePreview");
+            _conflictMessage = (TextBlock)window.FindName("NameConflictMessage");
             _capturedAt = capturedAt;
             _currentDirectory = currentDirectoryProvider;
         }
@@ -246,16 +244,15 @@ namespace PowerShot.Controllers
                 return;
             }
 
-            int maxLen = digits > 0 ? digits : 4;
-            _sequenceBox.MaxLength = maxLen;
+            _sequenceBox.MaxLength = digits;
 
             string effectivePrefix = _prefixBox.Text;
 
-            int seq = SequenceManager.GetNextSequence(_currentDirectory(), effectivePrefix, "");
-            string number = seq.ToString("D" + maxLen);
+            var seq = SequenceManager.GetNextSequence(_currentDirectory(), effectivePrefix, "");
+            string number = seq.ToString("D" + digits);
             if (_sourcePath != null && IsSourceName(FileNamingLogic.GenerateFileName(
                 effectivePrefix, "", number, GetFormat(), _capturedAt)))
-                number = (seq + 1).ToString("D" + maxLen);
+                number = (seq + 1).ToString("D" + digits);
             _sequenceBox.Text = number;
         }
 
