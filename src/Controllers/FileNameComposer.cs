@@ -30,6 +30,8 @@ namespace PowerShot.Controllers
         private readonly Func<string> _currentDirectory;
 
         private bool _suppress;
+        // A typed prefix can still have an automatic number. Protect the name for this editor only.
+        private bool _nameEdited;
         private bool _sequenceEdited;
 
         public FileNameComposer(TextBox prefixBox, TextBox sequenceBox,
@@ -86,8 +88,7 @@ namespace PowerShot.Controllers
             if (_formatBox != null) _formatBox.SelectionChanged += OnFormatChanged;
         }
 
-        /// <summary>Recompute sequence + preview + interlock after a directory change or settings change.</summary>
-        public void Refresh()
+        private void Refresh()
         {
             UpdateInputInterlock();
             _sequenceEdited = false;
@@ -108,9 +109,11 @@ namespace PowerShot.Controllers
             _conflictMessage.Visibility = Visibility.Visible;
         }
 
-        /// <summary>Populate prefix/digits from a clicked file's name. Sequence is left auto-tracked.</summary>
-        public void ApplyFromFileName(string fileName)
+        /// <summary>After typing, only an explicit request may reuse a file's naming pattern.</summary>
+        public void ApplyFromFileName(string fileName, bool explicitRequest = false)
         {
+            if (_nameEdited && !explicitRequest) return;
+
             string nameNoExt = Path.GetFileNameWithoutExtension(fileName);
             var matchTimestamp = Regex.Match(nameNoExt, @"^(.+?)_(\d{8}_\d{6})(?:_\d{2,})?$");
             var matchTimestampOnly = Regex.Match(nameNoExt, @"^(\d{8}_\d{6})(?:_\d{2,})?$");
@@ -228,12 +231,14 @@ namespace PowerShot.Controllers
         private void OnPrefixChanged(object sender, TextChangedEventArgs e)
         {
             if (_suppress) return;
+            _nameEdited = true;
             Refresh();
         }
 
         private void OnSequenceChanged(object sender, TextChangedEventArgs e)
         {
             if (_suppress) return;
+            _nameEdited = true;
             _sequenceEdited = true;
             UpdateFileNamePreview(false);
         }

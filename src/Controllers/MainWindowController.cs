@@ -142,6 +142,21 @@ namespace PowerShot.Controllers
             _explorerListView.KeyDown += ExplorerListView_KeyDown;
             _explorerListView.SelectionChanged += ExplorerListView_SelectionChanged;
             _explorerListView.PreviewMouseLeftButtonUp += ExplorerListView_PreviewMouseLeftButtonUp;
+            // The watcher may replace the entire row while its menu is open.
+            var fileNameMenu = (ContextMenu)_explorerListView.Resources["FileNameMenu"];
+            ExplorerItem nameSource = null;
+            fileNameMenu.Opened += (s, e) =>
+            {
+                var row = fileNameMenu.PlacementTarget as ListViewItem;
+                nameSource = row == null ? null : row.Content as ExplorerItem;
+                // Keep the original selection identity used for the recycle-bin check.
+                if (nameSource != null && !row.IsSelected) nameSource.CaptureIdentity();
+            };
+            ((MenuItem)_window.FindName("ReuseFileNameMenuItem")).Click += (s, e) =>
+            {
+                if (nameSource != null && _explorerListView.Items.Cast<ExplorerItem>().Any(nameSource.CanReuseName))
+                    _fileNameComposer.ApplyFromFileName(nameSource.Name, explicitRequest: true);
+            };
 
             if (_newFolderButton != null) _newFolderButton.Click += NewFolderButton_Click;
             if (_createFolderButton != null) _createFolderButton.Click += CreateFolderButton_Click;
@@ -258,7 +273,7 @@ namespace PowerShot.Controllers
             UpdatePathDisplay();
             WatchDirectory();
             RefreshExplorer();
-            _fileNameComposer.Refresh();
+            _fileNameComposer.RefreshIfAutomatic();
         }
 
         private void UpdatePathDisplay()
