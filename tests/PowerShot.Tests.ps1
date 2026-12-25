@@ -42,8 +42,12 @@ $state = [Threading.Thread]::CurrentThread.GetApartmentState().ToString()
         [IO.File]::ReadAllText($result) | Should Be 'STA/0'
     }
 
-    It "Reuses the DLL only while the C# contents are unchanged" {
-        $root = Join-Path (Get-PSDrive -Name TestDrive).Root 'build cache'
+    It "Reuses the DLL only while the C# contents are unchanged in <Folder>" -TestCases @(
+        @{ Folder = 'build cache' }
+        @{ Folder = 'build [57] #1' }
+    ) {
+        param($Folder)
+        $root = Join-Path (Get-PSDrive -Name TestDrive).Root $Folder
         $src = [IO.Directory]::CreateDirectory((Join-Path $root 'src')).FullName
         $app = [IO.Directory]::CreateDirectory((Join-Path $src 'App')).FullName
         $script = Get-Content -LiteralPath "$PSScriptRoot\..\src\PowerShot.ps1" -Raw

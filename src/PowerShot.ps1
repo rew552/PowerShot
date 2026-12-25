@@ -37,7 +37,8 @@ if (-not ('PowerShot.App.Program' -as [type])) {
         $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($inputs))
         $key = [BitConverter]::ToString($digest, 0, 8).Replace('-', '')
     } finally { $sha.Dispose() }
-    $cacheDll = Join-Path $cacheDir "PowerShot_$key.dll"
+    $cacheName = "PowerShot_$key.dll"
+    $cacheDll = Join-Path $cacheDir $cacheName
 
     if (Test-Path -LiteralPath $cacheDll) {
         try { Add-Type -LiteralPath $cacheDll }
@@ -46,7 +47,13 @@ if (-not ('PowerShot.App.Program' -as [type])) {
 
     if (-not ('PowerShot.App.Program' -as [type])) {
         Write-Host "Preparing PowerShot (First run or update)..." -ForegroundColor Cyan
-        Add-Type @compiler -OutputAssembly $cacheDll -OutputType Library
+        # Windows PowerShell expands brackets in -OutputAssembly even with -LiteralPath inputs.
+        Push-Location -LiteralPath $cacheDir
+        try {
+            Add-Type @compiler -OutputAssembly $cacheName -OutputType Library
+        } finally {
+            Pop-Location
+        }
         Add-Type -LiteralPath $cacheDll
 
         # Retire only old PowerShot assemblies after a successful build.
