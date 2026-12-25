@@ -66,6 +66,10 @@ graph TD
         Program --> Session[SessionState.cs]
         Watcher --> Session
         MainCtrl --> ExplItem[ExplorerItem.cs]
+        Watcher --> Source[SavedImageSource.cs]
+        MainCtrl --> Source
+        Source --> ExplItem
+        Source --> Native
         AnnotationCtrl --> Annotation[Annotation.cs]
         AnnotationRenderer --> Annotation
         Recycle --> ExplItem
@@ -91,12 +95,12 @@ graph TD
 | :--- | :--- | :--- |
 | `Program.cs` | 保存先の確認、常駐と終了の制御、ビューア起動処理の受け渡し | `TrayIcon`, `ViewerController`, `ClipboardWatcher`, `SettingsManager`, `SettingsWindowController`, `XamlLoader`, `SessionState`, `NativeMethods` |
 | `TrayIcon.cs` | 監視状態の表示、再編集用の画像選択、ビューアの非同期起動 | `ClipboardWatcher`, `NativeMethods`, `System.Windows.Forms`, `System.Drawing` |
-| `ClipboardWatcher.cs` | クリップボード監視、モニター撮影、画像の読み込みと解放、一時停止と再開 | `MainWindowController`, `NativeMethods`, `XamlLoader`, `SettingsManager`, `BitmapDecoder`, `AppSettings`, `SessionState`, `System.Drawing`, `System.Windows.Forms` |
+| `ClipboardWatcher.cs` | クリップボード監視、モニター撮影、画像の読み込みと解放、一時停止と再開 | `MainWindowController`, `NativeMethods`, `XamlLoader`, `SettingsManager`, `BitmapDecoder`, `SavedImageSource`, `AppSettings`, `SessionState`, `System.Drawing`, `System.Windows.Forms` |
 
 ### 2.3 UI コントローラー
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
-| `MainWindowController.cs` | 編集結果のコピーと保存、再編集用の設定と元画像の保護、プレビュー制御、保存先の監視とファイル操作 | `CropController`, `AnnotationController`, `OverlayController`, `FileNameComposer`, `SettingsWindowController`, `SettingsManager`, `PreviewLauncher`, `FileManager`, `FileSystemWatcher`, `RecycleBin`, `XamlLoader`, `OverlayRenderer`, `AnnotationRenderer`, `ExplorerItem`, WPF の `Clipboard` と `DataObject` |
+| `MainWindowController.cs` | 編集結果のコピーと保存、再編集用の設定と元画像の保護、プレビュー制御、保存先の監視とファイル操作 | `CropController`, `AnnotationController`, `OverlayController`, `FileNameComposer`, `SettingsWindowController`, `SettingsManager`, `PreviewLauncher`, `FileManager`, `FileSystemWatcher`, `RecycleBin`, `XamlLoader`, `OverlayRenderer`, `AnnotationRenderer`, `ExplorerItem`, `SavedImageSource`, WPF の `Clipboard` と `DataObject` |
 | `AnnotationController.cs` | 注釈ツールの選択、描画中の図形、番号と取り消しの管理 | `Annotation`, `AnnotationRenderer`, WPF |
 | `CropController.cs` | プレビュー画像上のトリミング範囲選択ロジック | - |
 | `OverlayController.cs` | テキスト・システム情報の重畳設定管理 | `ComboBoxHelper` |
@@ -120,6 +124,7 @@ graph TD
 | `AppSettings.cs` | `settings.json` のデータ構造定義 | `System.Runtime.Serialization` |
 | `SessionState.cs` | 前回の保存先、接頭辞、連番の桁数または日時指定、保存形式の保持 | - |
 | `ExplorerItem.cs` | 一覧の表示情報と選択時からの変更の照合 | `FileSystemInfo`, `IconHelper`, `NativeMethods` |
+| `SavedImageSource.cs` | 元画像のパスとファイル ID を保持し、改名後の元画像や親フォルダを識別 | `FileStream`, `NativeMethods`, `ExplorerItem` |
 
 ## 3. HTML Viewer（トレイと単独起動で共用）
 | ファイル | 役割 | 依存先 |

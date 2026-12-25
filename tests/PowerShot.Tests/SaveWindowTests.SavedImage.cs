@@ -53,7 +53,7 @@ namespace PowerShot.Tests
                 using var watcher = EditorWatcher(() => 50, (w, image, at, file) =>
                 {
                     window = w;
-                    input = file;
+                    input = file.FullPath;
                     raw = image;
                     editor = new MainWindowController(w, image, _root.FullName, _settings, _session,
                         at, _ => writes++, file);
@@ -209,7 +209,7 @@ namespace PowerShot.Tests
                 {
                     active = w;
                     editor = new MainWindowController(w, image, _root.FullName, _settings, _session, at,
-                        sourcePath: path);
+                        null, path);
                 });
                 watcher.OpenSavedImage(_ => source);
                 try
@@ -254,7 +254,7 @@ namespace PowerShot.Tests
                 using var watcher = EditorWatcher(() => 10, (w, image, at, path) =>
                 {
                     active = w;
-                    new MainWindowController(w, image, _root.FullName, _settings, _session, at, sourcePath: path);
+                    new MainWindowController(w, image, _root.FullName, _settings, _session, at, null, path);
                 });
                 watcher.OpenSavedImage(_ => source);
                 try
@@ -272,6 +272,189 @@ namespace PowerShot.Tests
                 finally { active.Close(); }
             });
             Assert.True(File.Exists(source));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SavedImageProtectsRenamedFilesAndAncestors(bool beforeWindow)
+        {
+            var parent = Directory.CreateDirectory(Output("原本")).FullName;
+            var child = Directory.CreateDirectory(Path.Combine(parent, "資料")).FullName;
+            var original = Path.Combine(child, "説明.png");
+            var renamed = Path.Combine(child, "変更後.png");
+            var bytes = CreateImageFile(original, ImageFormat.Png);
+            File.WriteAllText(Path.Combine(child, "別の項目.txt"), "other");
+            WpfTest.Run(() =>
+            {
+                Window active = null;
+                using var watcher = EditorWatcher(() => 20, (w, image, at, path) =>
+                {
+                    if (beforeWindow) File.Move(original, renamed);
+                    active = w;
+                    new MainWindowController(w, image, _root.FullName, _settings, _session, at, null, path);
+                });
+                watcher.OpenSavedImage(_ => original);
+                try
+                {
+                    var list = (ListView)active.FindName("ExplorerListView");
+                    var delete = (Button)active.FindName("DeleteButton");
+                    void Select(string name)
+                    {
+                        WaitFor(() => list.Items.Cast<ExplorerItem>().Any(i => i.Name == name));
+                        list.SelectedItem = list.Items.Cast<ExplorerItem>().Single(i => i.Name == name);
+                    }
+                    if (!beforeWindow) File.Move(original, renamed);
+                    Select("変更後.png");
+                    Assert.False(delete.IsEnabled);
+                    RefreshList(active);
+                    Assert.NotNull(list.SelectedItem);
+                    Assert.False(delete.IsEnabled);
+                    Select("別の項目.txt");
+                    Assert.True(delete.IsEnabled);
+                    list.SelectAll();
+                    Assert.False(delete.IsEnabled);
+
+                    var back = (Button)active.FindName("BackButton");
+                    back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Directory.Move(child, Path.Combine(parent, "資料2"));
+                    Select("資料2");
+                    Assert.False(delete.IsEnabled);
+                    back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Directory.Move(parent, Output("改名"));
+                    Select("改名");
+                    Assert.False(delete.IsEnabled);
+                }
+                finally { active.Close(); }
+            });
+            Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(Output("改名"), "資料2", "変更後.png")));
+        }
+
+        [Theory]
+        [InlineData("SS_20261225_154220", "png", 3)]
+        [InlineData("先頭の長い名前の確認用", "jpg", 3)]
+        [InlineData("画像ABC😀名前を確認する", "png", 4)]
+        public void SavedImageFitsTheSuggestedCopyIntoALegacyPath(string stem, string format, int digits)
+        {
+            string name = stem + "." + format;
+            var dir = Directory.CreateDirectory(Output(new string('d', 259 - _settings.SaveFolder.Length - name.Length - 2))).FullName;
+            string path = Path.Combine(dir, name);
+            Assert.Equal(259, path.Length);
+            var original = CreateImageFile(path, format == "jpg" ? ImageFormat.Jpeg : ImageFormat.Png);
+            WpfTest.Run(() =>
+            {
+                Window active = null;
+                MainWindowController editor = null;
+                using var watcher = EditorWatcher(() => 5, (w, image, at, file) =>
+                {
+                    active = w;
+                    editor = new MainWindowController(w, image, _root.FullName, _settings, _session, at, null, file);
+                });
+                watcher.OpenSavedImage(_ => path);
+                try
+                {
+                    var preview = (TextBlock)active.FindName("FileNamePreview");
+                    var prefix = (TextBox)active.FindName("PrefixTextBox");
+                    ((ComboBox)active.FindName("DigitsComboBox")).SelectedIndex = digits - 1;
+                    string first = Path.Combine(dir, preview.Text);
+                    Assert.True(first.Length <= 259, first);
+                    Assert.EndsWith("_編集", prefix.Text);
+                    Assert.EndsWith("_" + 1.ToString("D" + digits) + "." + format, first);
+                    Assert.StartsWith(prefix.Text[..^3], stem, StringComparison.Ordinal);
+                    Assert.Equal(first, System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(first)));
+
+                    File.WriteAllText(first, "other app");
+                    Save(active);
+                    Assert.False(editor.Saved);
+                    string next = Path.Combine(dir, preview.Text);
+                    Assert.True(next.Length <= 259);
+                    Assert.EndsWith("_" + 2.ToString("D" + digits) + "." + format, next);
+                    Save(active);
+                    Assert.True(editor.Saved);
+                    Assert.True(File.Exists(next));
+                    Assert.Equal("other app", File.ReadAllText(first));
+                }
+                finally { if (watcher.IsEditing) active.Close(); }
+            });
+            Assert.Equal(original, File.ReadAllBytes(path));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SavedImageFitsAGrowingSequenceOrTimestampConflict(bool timestamp)
+        {
+            string name = new string('A', 28) + ".png";
+            var dir = Directory.CreateDirectory(Output(new string('d', 259 - _settings.SaveFolder.Length - name.Length - 2))).FullName;
+            string source = Path.Combine(dir, name);
+            var bytes = CreateImageFile(source, ImageFormat.Png);
+            WpfTest.Run(() =>
+            {
+                Window active = null;
+                MainWindowController editor = null;
+                using var watcher = EditorWatcher(() => 10, (w, image, at, file) =>
+                {
+                    active = w;
+                    editor = new MainWindowController(w, image, _root.FullName, _settings, _session, at, null, file);
+                });
+                watcher.OpenSavedImage(_ => source);
+                try
+                {
+                    var preview = (TextBlock)active.FindName("FileNamePreview");
+                    var prefix = (TextBox)active.FindName("PrefixTextBox");
+                    if (timestamp) ((ComboBox)active.FindName("DigitsComboBox")).SelectedIndex = 6;
+                    Assert.Equal(259, Path.Combine(dir, preview.Text).Length);
+                    string existing = Path.Combine(dir, timestamp ? preview.Text : prefix.Text + "_999.png");
+                    File.WriteAllText(existing, "other");
+                    RefreshList(active);
+                    string next = Path.Combine(dir, preview.Text);
+                    Assert.True(next.Length <= 259, next);
+                    Assert.StartsWith(prefix.Text + "_", preview.Text, StringComparison.Ordinal);
+                    Assert.EndsWith(timestamp ? "_02.png" : "_001.png", preview.Text);
+                    Save(active);
+                    Assert.True(editor.Saved);
+                    Assert.True(File.Exists(next));
+                    Assert.Equal("other", File.ReadAllText(existing));
+                }
+                finally { if (watcher.IsEditing) active.Close(); }
+            });
+            Assert.Equal(bytes, File.ReadAllBytes(source));
+        }
+
+        [Fact]
+        public void SavedImageRefitsOnlyTheAutomaticPrefixWhenChangingFolders()
+        {
+            string dir = Directory.CreateDirectory(Output(new string('d', 247 - _settings.SaveFolder.Length - 1))).FullName;
+            var source = Path.Combine(dir, "長い画面名01.png");
+            var bytes = CreateImageFile(source, ImageFormat.Png);
+            WpfTest.Run(() =>
+            {
+                Window active = null;
+                MainWindowController editor = null;
+                using var watcher = EditorWatcher(() => 10, (w, image, at, file) =>
+                {
+                    active = w;
+                    editor = new MainWindowController(w, image, _root.FullName, _settings, _session, at, null, file);
+                });
+                watcher.OpenSavedImage(_ => source);
+                try
+                {
+                    var preview = (TextBlock)active.FindName("FileNamePreview");
+                    var prefix = (TextBox)active.FindName("PrefixTextBox");
+                    Assert.Equal("編集_001.png", preview.Text);
+                    var back = (Button)active.FindName("BackButton");
+                    back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.Equal("長い画面名01_編集_001.png", preview.Text);
+                    prefix.Text = "自分で決めた名前";
+                    typeof(MainWindowController).GetMethod("NavigateToDirectory",
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                        .Invoke(editor, new object[] { dir });
+                    RefreshList(active);
+                    Assert.Equal("自分で決めた名前_001.png", preview.Text);
+                }
+                finally { active.Close(); }
+            });
+            Assert.Equal(bytes, File.ReadAllBytes(source));
         }
 
         [Fact]
@@ -292,7 +475,7 @@ namespace PowerShot.Tests
                 using var watcher = EditorWatcher(() => 4, (w, image, at, path) =>
                 {
                     active = w;
-                    editor = new MainWindowController(w, image, _root.FullName, _settings, _session, at, sourcePath: path);
+                    editor = new MainWindowController(w, image, _root.FullName, _settings, _session, at, null, path);
                 });
                 watcher.OpenSavedImage(_ => file);
                 try

@@ -20,7 +20,7 @@ namespace PowerShot.App
         private bool _listening;
         private bool _hotkeyRegistered;
         private readonly Func<uint> _readSequence;
-        private readonly Action<Window, Bitmap, DateTime, string> _openWindow;
+        private readonly Action<Window, Bitmap, DateTime, SavedImageSource> _openWindow;
         private readonly AppSettings _settings;
         private readonly string _scriptPath;
 
@@ -37,14 +37,14 @@ namespace PowerShot.App
         }
 
         internal ClipboardWatcher(string scriptPath, AppSettings settings, SessionState session,
-            Func<uint> readSequence, Action<Window, Bitmap, DateTime, string> openWindow = null)
+            Func<uint> readSequence, Action<Window, Bitmap, DateTime, SavedImageSource> openWindow = null)
         {
             _scriptPath = scriptPath;
             _settings = settings;
             _readSequence = readSequence;
-            _openWindow = openWindow ?? ((window, bitmap, capturedAt, sourcePath) =>
+            _openWindow = openWindow ?? ((window, bitmap, capturedAt, source) =>
             {
-                new MainWindowController(window, bitmap, scriptPath, settings, session, capturedAt, sourcePath: sourcePath);
+                new MainWindowController(window, bitmap, scriptPath, settings, session, capturedAt, null, source);
                 window.Show();
             });
         }
@@ -139,10 +139,12 @@ namespace PowerShot.App
             _choosingImage = true;
             try
             {
-                string path = chooseImage(SettingsManager.ResolveSaveFolder(_scriptPath, _settings.SaveFolder));
+                string folder = SettingsManager.ResolveSaveFolder(_scriptPath, _settings.SaveFolder);
+                string path = chooseImage(folder);
                 if (string.IsNullOrEmpty(path)) return;
-                path = Path.GetFullPath(path);
-                ShowMainWindow(ReadSavedImage(path), DateTime.Now, path);
+                SavedImageSource source;
+                Bitmap bitmap = ReadSavedImage(Path.GetFullPath(path), folder, out source);
+                ShowMainWindow(bitmap, DateTime.Now, source);
             }
             finally
             {
@@ -151,7 +153,7 @@ namespace PowerShot.App
             }
         }
 
-        private static Bitmap ReadSavedImage(string path)
+        private static Bitmap ReadSavedImage(string path, string folder, out SavedImageSource source)
         {
             string extension = Path.GetExtension(path).ToLowerInvariant();
             if (extension != ".png" && extension != ".jpg" && extension != ".jpeg")
@@ -161,6 +163,7 @@ namespace PowerShot.App
             // Indexed PNGs cannot be drawn on directly. Never keep the input stream in the editor.
             using (var stream = File.OpenRead(path))
             {
+                source = new SavedImageSource(stream, folder);
                 try
                 {
                     const BitmapCreateOptions options = BitmapCreateOptions.PreservePixelFormat;
@@ -245,7 +248,7 @@ namespace PowerShot.App
         }
 
         // All sources transfer ownership here. The editor still needs the original after Show returns.
-        private void ShowMainWindow(Bitmap bitmap, DateTime capturedAt, string sourcePath = null)
+        private void ShowMainWindow(Bitmap bitmap, DateTime capturedAt, SavedImageSource source = null)
         {
             _isWindowOpen = true;
             Window window = null;
@@ -265,7 +268,7 @@ namespace PowerShot.App
                         bitmap.Dispose();
                     }
                 };
-                _openWindow(window, bitmap, capturedAt, sourcePath);
+                _openWindow(window, bitmap, capturedAt, source);
             }
             catch
             {

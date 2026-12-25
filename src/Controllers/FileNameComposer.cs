@@ -34,6 +34,7 @@ namespace PowerShot.Controllers
         // A typed prefix can still have an automatic number. Protect the name for this editor only.
         private bool _nameEdited;
         private bool _sequenceEdited;
+        private bool SuggestEditName { get { return _sourcePath != null && !_nameEdited; } }
 
         public FileNameComposer(TextBox prefixBox, TextBox sequenceBox,
             ComboBox digitsBox, ComboBox formatBox, TextBlock previewLabel,
@@ -52,7 +53,7 @@ namespace PowerShot.Controllers
         public void Initialize(SessionState session, string sourcePath = null)
         {
             _sourcePath = sourcePath;
-            _nameEdited = sourcePath != null;
+            _nameEdited = false;
             _suppress = true;
 
             _prefixBox.Text = session.LastPrefix ?? "";
@@ -93,12 +94,40 @@ namespace PowerShot.Controllers
 
         private void Refresh()
         {
-            UpdateInputInterlock();
             _sequenceEdited = false;
             _suppress = true;
-            UpdateSequence();
-            _suppress = false;
+            if (SuggestEditName)
+            {
+                int length = GetDigits();
+                if (length == -1) length = _capturedAt.ToString(FileNamingLogic.TimestampFormat).Length;
+                // A sequence can grow beyond its minimum width (999 -> 1000). Recheck the
+                // next number under the shorter prefix, without touching any typed name.
+                while (true)
+                {
+                    _prefixBox.Text = SuggestedEditPrefix(length);
+                    UpdateSequence();
+                    if (_sequenceBox.Text.Length <= length) break;
+                    length = _sequenceBox.Text.Length;
+                }
+            }
+            else UpdateSequence();
+            UpdateInputInterlock();
             UpdateFileNamePreview(true);
+            _suppress = false;
+        }
+
+        private string SuggestedEditPrefix(int sequenceLength)
+        {
+            // Windows PowerShell 5.1 needs room for the terminating null in MAX_PATH.
+            const int maxPath = 259;
+            const string suffix = "_編集";
+            string tail = "_" + new string('0', sequenceLength) + "." + GetFormat();
+            int limit = Math.Min(255 - tail.Length, maxPath - Path.Combine(_currentDirectory(), tail).Length);
+            string stem = Path.GetFileNameWithoutExtension(_sourcePath);
+            int take = Math.Min(stem.Length, limit - suffix.Length);
+            if (take > 0 && char.IsHighSurrogate(stem[take - 1])) take--;
+            if (take <= 0) return limit < 2 ? "編" : "編集";
+            return stem.Substring(0, take) + suffix;
         }
 
         public void RefreshIfAutomatic()
@@ -118,7 +147,8 @@ namespace PowerShot.Controllers
         /// <summary>After typing, only an explicit request may reuse a file's naming pattern.</summary>
         public void ApplyFromFileName(string fileName, bool explicitRequest = false)
         {
-            if (_nameEdited && !explicitRequest) return;
+            if (!explicitRequest && (_nameEdited || _sourcePath != null)) return;
+            if (_sourcePath != null) _nameEdited = true;
 
             string nameNoExt = Path.GetFileNameWithoutExtension(fileName);
             var matchTimestamp = Regex.Match(nameNoExt, @"^(.+?)_(\d{8}_\d{6})(?:_\d{2,})?$");
@@ -239,7 +269,15 @@ namespace PowerShot.Controllers
                 string directory = _currentDirectory();
                 string stem = Path.GetFileNameWithoutExtension(name);
                 for (int copy = 2; IsSourceName(name) || FileManager.NameExists(directory, name); copy++)
-                    name = string.Format("{0}_{1:D2}.{2}", stem, copy, GetFormat());
+                {
+                    string suffix = "_" + copy.ToString("D2");
+                    if (SuggestEditName)
+                    {
+                        _prefixBox.Text = SuggestedEditPrefix(_sequenceBox.Text.Length + suffix.Length);
+                        stem = _prefixBox.Text + "_" + _sequenceBox.Text;
+                    }
+                    name = stem + suffix + "." + GetFormat();
+                }
             }
 
             _previewLabel.Text = name;
@@ -292,7 +330,8 @@ namespace PowerShot.Controllers
         private void OnFormatChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_suppress) return;
-            UpdateFileNamePreview(!_sequenceEdited);
+            if (SuggestEditName) Refresh();
+            else UpdateFileNamePreview(!_sequenceEdited);
         }
     }
 }

@@ -23,6 +23,10 @@ namespace PowerShot.Models
         private DateTime CreatedUtc { get; set; }
         private long Size { get; set; }
         private NativeMethods.FileIdentity? _identity;
+        internal NativeMethods.FileIdInfo? FileId
+        {
+            get { return _identity.HasValue ? _identity.Value.Id : (NativeMethods.FileIdInfo?)null; }
+        }
 
         public static ExplorerItem FromFileSystemInfo(FileSystemInfo info)
         {
