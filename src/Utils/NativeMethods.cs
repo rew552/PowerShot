@@ -31,9 +31,6 @@ namespace PowerShot.Utils
         [DllImport("user32.dll")]
         public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-        [DllImport("gdi32.dll")]
-        public static extern bool DeleteObject(IntPtr hObject);
-
         public const int WM_CLIPBOARDUPDATE = 0x031D;
         public const int WM_HOTKEY = 0x0312;
         public const uint MOD_SHIFT = 0x0004;

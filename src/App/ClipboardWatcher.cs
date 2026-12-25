@@ -20,6 +20,8 @@ namespace PowerShot.App
         private bool _listening;
         private bool _hotkeyRegistered;
         private readonly Func<uint> _readSequence;
+        private readonly Action<Window, Bitmap, DateTime> _openWindow;
+        private readonly string _scriptPath;
 
         private uint _lastClipboardSequence;
         private bool _isWindowOpen;
@@ -27,21 +29,21 @@ namespace PowerShot.App
         internal bool IsPaused { get; private set; }
         internal bool IsEditing { get { return _isWindowOpen; } }
 
-        private AppSettings _settings;
-        private string _scriptPath;
-        private SessionState _session;
-
         public ClipboardWatcher(string scriptPath, AppSettings settings, SessionState session)
             : this(scriptPath, settings, session, NativeMethods.GetClipboardSequenceNumber)
         {
         }
 
-        internal ClipboardWatcher(string scriptPath, AppSettings settings, SessionState session, Func<uint> readSequence)
+        internal ClipboardWatcher(string scriptPath, AppSettings settings, SessionState session,
+            Func<uint> readSequence, Action<Window, Bitmap, DateTime> openWindow = null)
         {
             _scriptPath = scriptPath;
-            _settings = settings;
-            _session = session;
             _readSequence = readSequence;
+            _openWindow = openWindow ?? ((window, bitmap, capturedAt) =>
+            {
+                new MainWindowController(window, bitmap, scriptPath, settings, session, capturedAt);
+                window.Show();
+            });
         }
 
         public void Start()
@@ -106,74 +108,70 @@ namespace PowerShot.App
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (IsPaused) return IntPtr.Zero;
-            if (msg == NativeMethods.WM_CLIPBOARDUPDATE)
-            {
-                handled = true;
-                ProcessClipboard();
-            }
-            else if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == MonitorCaptureHotkeyId)
-            {
-                handled = true;
-                CaptureActiveMonitor();
-            }
-            return IntPtr.Zero;
-        }
-
-        private void CaptureActiveMonitor()
-        {
-            if (_isWindowOpen) return;
-
             try
             {
-                var cursor = System.Windows.Forms.Cursor.Position;
-                var screen = System.Windows.Forms.Screen.FromPoint(cursor);
-                var bounds = screen.Bounds;
-
-                using (var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb))
+                if (msg == NativeMethods.WM_CLIPBOARDUPDATE)
                 {
-                    using (var g = Graphics.FromImage(bmp))
-                    {
-                        g.CopyFromScreen(bounds.X, bounds.Y, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
-                    }
-
-                    // Push to clipboard; this fires WM_CLIPBOARDUPDATE and the normal save flow takes over.
-                    IntPtr hBitmap = bmp.GetHbitmap();
-                    try
-                    {
-                        var src = Imaging.CreateBitmapSourceFromHBitmap(
-                            hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                        src.Freeze();
-                        System.Windows.Clipboard.SetImage(src);
-                    }
-                    finally
-                    {
-                        NativeMethods.DeleteObject(hBitmap);
-                    }
+                    handled = true;
+                    ProcessClipboard();
+                }
+                else if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == MonitorCaptureHotkeyId)
+                {
+                    handled = true;
+                    CaptureActiveMonitor(CopyActiveMonitor);
                 }
             }
             catch (Exception ex)
             {
-                Console.WriteLine("  [Error] アクティブモニターのキャプチャに失敗: " + ex.Message);
+                MessageBox.Show("画像を開けませんでした。\n" + ex.Message,
+                    "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            return IntPtr.Zero;
+        }
+
+        internal void CaptureActiveMonitor(Func<Bitmap> capture)
+        {
+            if (IsPaused || _isWindowOpen) return;
+            DateTime capturedAt = DateTime.Now;
+            ShowMainWindow(capture(), capturedAt);
+        }
+
+        private static Bitmap CopyActiveMonitor()
+        {
+            var cursor = System.Windows.Forms.Cursor.Position;
+            var bounds = System.Windows.Forms.Screen.FromPoint(cursor).Bounds;
+            // Screen pixels are opaque. The high byte from CopyFromScreen is not an alpha channel.
+            var bitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb);
+            try
+            {
+                using (var g = Graphics.FromImage(bitmap))
+                    g.CopyFromScreen(bounds.X, bounds.Y, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+                return bitmap;
+            }
+            catch
+            {
+                bitmap.Dispose();
+                throw;
             }
         }
 
         private void ProcessClipboard()
         {
+            DateTime capturedAt = DateTime.Now;
+            Bitmap bitmap;
             try
             {
-                DateTime capturedAt = DateTime.Now;
                 var bitmapSource = ReadNewImage(_readSequence(), Clipboard.GetDataObject);
                 if (bitmapSource == null) return;
-
-                Bitmap bitmap = BitmapSourceToBitmap(bitmapSource);
-                if (bitmap == null) return;
-
-                ShowMainWindow(bitmap, capturedAt);
+                bitmap = BitmapSourceToBitmap(bitmapSource);
             }
             catch (Exception ex)
             {
                 Console.WriteLine("  [Error] クリップボード処理中にエラーが発生しました: " + ex.Message);
+                return;
             }
+
+            if (bitmap != null) ShowMainWindow(bitmap, capturedAt);
         }
 
         internal BitmapSource ReadNewImage(uint sequence, Func<IDataObject> getData)
@@ -195,36 +193,45 @@ namespace PowerShot.App
             return source;
         }
 
+        // Both sources transfer ownership here. The editor still needs the original after Show returns.
         private void ShowMainWindow(Bitmap bitmap, DateTime capturedAt)
         {
             _isWindowOpen = true;
-
+            Window window = null;
             try
             {
-                Window mainWindow = XamlLoader.LoadWindow(_scriptPath, "MainWindow");
-                if (mainWindow == null)
+                window = XamlLoader.LoadWindow(_scriptPath, "MainWindow");
+                if (window == null)
                     throw new FileNotFoundException("MainWindow.xaml が見つかりません。");
 
-                new MainWindowController(mainWindow, bitmap, _scriptPath, _settings, _session, capturedAt);
-
-                mainWindow.Closed += (s, e) =>
+                window.Closed += (s, e) =>
                 {
-                    // Normal mode ignores copies made during editing, including queued notifications.
-                    // Never clear the clipboard: it may now belong to another application.
-                    _lastClipboardSequence = _readSequence();
-                    _isWindowOpen = false;
-                    bitmap.Dispose();
+                    // Ignore queued notifications for copies made during editing, including our own.
+                    try { _lastClipboardSequence = _readSequence(); }
+                    finally
+                    {
+                        _isWindowOpen = false;
+                        bitmap.Dispose();
+                    }
                 };
-
-                mainWindow.Show();
+                _openWindow(window, bitmap, capturedAt);
             }
-            catch (Exception ex)
+            catch
             {
-                _isWindowOpen = false;
-                bitmap.Dispose();
-                MessageBox.Show(
-                    string.Format("UIの表示に失敗しました:\n{0}", ex.Message),
-                    "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
+                try
+                {
+                    // Release any directory watcher or timers created before the display failed.
+                    if (window != null && _isWindowOpen) window.Close();
+                }
+                finally
+                {
+                    if (_isWindowOpen)
+                    {
+                        _isWindowOpen = false;
+                        bitmap.Dispose();
+                    }
+                }
+                throw;
             }
         }
 
