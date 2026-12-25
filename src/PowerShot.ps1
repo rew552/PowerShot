@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# PowerShot v3.3 - PowerShell Launcher & Session Manager
+# PowerShot v4.0 - PowerShell Launcher & Session Manager
 # ============================================================
 
 param([switch]$StartInTray)
