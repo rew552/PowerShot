@@ -29,6 +29,7 @@ namespace PowerShot.Controllers
         private readonly DateTime _capturedAt;
         private readonly Func<string> _currentDirectory;
 
+        private string _sourcePath;
         private bool _suppress;
         // A typed prefix can still have an automatic number. Protect the name for this editor only.
         private bool _nameEdited;
@@ -48,8 +49,10 @@ namespace PowerShot.Controllers
             _currentDirectory = currentDirectoryProvider;
         }
 
-        public void Initialize(SessionState session)
+        public void Initialize(SessionState session, string sourcePath = null)
         {
+            _sourcePath = sourcePath;
+            _nameEdited = sourcePath != null;
             _suppress = true;
 
             _prefixBox.Text = session.LastPrefix ?? "";
@@ -105,7 +108,10 @@ namespace PowerShot.Controllers
 
         public void SuggestAfterConflict()
         {
+            bool original = IsSourceName(GetFileName());
             Refresh();
+            _conflictMessage.Text = (original ? "元画像とは別の名前で保存します。" : "同名の項目があります。")
+                + "\n候補を確認し、もう一度保存してください。";
             _conflictMessage.Visibility = Visibility.Visible;
         }
 
@@ -174,6 +180,14 @@ namespace PowerShot.Controllers
             return _previewLabel.Text;
         }
 
+        // Keep the input path reserved even when another application moves the original.
+        public bool IsSourceName(string name)
+        {
+            return _sourcePath != null &&
+                string.Equals(Path.GetFileName(_sourcePath), name, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(Path.Combine(_currentDirectory(), name), _sourcePath, StringComparison.OrdinalIgnoreCase);
+        }
+
         public void WriteSessionState(SessionState session)
         {
             session.LastPrefix = _prefixBox.Text;
@@ -208,7 +222,11 @@ namespace PowerShot.Controllers
             string effectivePrefix = _prefixBox.Text;
 
             int seq = SequenceManager.GetNextSequence(_currentDirectory(), effectivePrefix, "");
-            _sequenceBox.Text = seq.ToString("D" + maxLen);
+            string number = seq.ToString("D" + maxLen);
+            if (_sourcePath != null && IsSourceName(FileNamingLogic.GenerateFileName(
+                effectivePrefix, "", number, GetFormat(), _capturedAt)))
+                number = (seq + 1).ToString("D" + maxLen);
+            _sequenceBox.Text = number;
         }
 
         private void UpdateFileNamePreview(bool automatic)
@@ -220,7 +238,7 @@ namespace PowerShot.Controllers
             {
                 string directory = _currentDirectory();
                 string stem = Path.GetFileNameWithoutExtension(name);
-                for (int copy = 2; FileManager.NameExists(directory, name); copy++)
+                for (int copy = 2; IsSourceName(name) || FileManager.NameExists(directory, name); copy++)
                     name = string.Format("{0}_{1:D2}.{2}", stem, copy, GetFormat());
             }
 

@@ -419,6 +419,9 @@
                     <TextBlock Text="PowerShot 3.3" Foreground="#AAAAAA" FontSize="11" Margin="4,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
+                <TextBlock x:Name="EditSource" Grid.Column="1" Foreground="{StaticResource AccentBrush}"
+                           FontSize="{StaticResource FontSizeBase}" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed"/>
                 <TextBlock x:Name="SettingsWarning" Grid.Column="1" Text="設定を保存できませんでした"
                            Foreground="#F4C374" FontSize="12" TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center" Visibility="Collapsed"/>
@@ -730,8 +733,7 @@
         
                             <TextBlock x:Name="NameConflictMessage"
                                        Visibility="Collapsed" Foreground="#F4C374"
-                                       TextWrapping="Wrap" Margin="0,8,0,0"
-                                       Text="同名の項目があります。&#x0a;候補を確認し、もう一度保存してください。"/>
+                                       TextWrapping="Wrap" Margin="0,8,0,0"/>
                         </StackPanel>
                     </Border>
                 

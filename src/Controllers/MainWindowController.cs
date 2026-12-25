@@ -25,6 +25,7 @@ namespace PowerShot.Controllers
         private readonly string _settingsPath;
         private readonly AppSettings _settings;
         private readonly SessionState _session;
+        private readonly string _sourcePath;
 
         private string _rootBoundary;
         private string _currentDirectory;
@@ -68,14 +69,24 @@ namespace PowerShot.Controllers
         public bool Saved { get; private set; }
 
         public MainWindowController(Window window, Bitmap capturedBitmap, string scriptDir, AppSettings settings,
-            SessionState session, DateTime? capturedAt = null, Action<IDataObject> writeClipboard = null)
+            SessionState session, DateTime? capturedAt = null, Action<IDataObject> writeClipboard = null,
+            string sourcePath = null)
         {
             _window = window;
             _capturedBitmap = capturedBitmap;
             _scriptDir = scriptDir;
             _settingsPath = Path.Combine(scriptDir, "settings.json");
-            _settings = settings;
-            _session = session;
+            _sourcePath = sourcePath;
+            // File edits have their own crop, overlay and naming state. Only the save options carry over.
+            _settings = sourcePath == null ? settings :
+                AppSettings.Default().WithSaveOptions(settings.SaveFolder, settings.JpegQuality);
+            _session = sourcePath == null ? session : new SessionState
+            {
+                LastDirectory = Path.GetDirectoryName(sourcePath),
+                LastPrefix = Path.GetFileNameWithoutExtension(sourcePath) + "_編集",
+                LastFormat = string.Equals(Path.GetExtension(sourcePath), ".png", StringComparison.OrdinalIgnoreCase)
+                    ? "png" : "jpg"
+            };
             _writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, true));
             Saved = false;
 
@@ -84,6 +95,7 @@ namespace PowerShot.Controllers
             _currentDirectory = ResolveInitialDirectory(rootPath);
 
             FindControls();
+            if (_sourcePath != null) ShowFileEditMode();
             BindEvents();
             Initialize(capturedAt ?? DateTime.Now);
         }
@@ -121,13 +133,26 @@ namespace PowerShot.Controllers
             _copyButton = (Button)_window.FindName("CopyButton");
         }
 
+        private void ShowFileEditMode()
+        {
+            string name = Path.GetFileName(_sourcePath);
+            _window.Title = "PowerShot - " + name;
+            var source = (TextBlock)_window.FindName("EditSource");
+            source.Text = "再編集　" + name;
+            source.ToolTip = _sourcePath;
+            source.Visibility = Visibility.Visible;
+            _saveButton.Content = "別名で保存 (Enter)";
+            _saveButton.ToolTip = "元画像を残して、表示中の名前で保存します";
+            _settingsToolButton.Visibility = Visibility.Collapsed;
+        }
+
         private void BindEvents()
         {
             if (_titleBarGrid != null)
                 _titleBarGrid.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Left) _window.DragMove(); };
             if (_closeToolButton != null)
                 _closeToolButton.Click += (s, e) => _window.Close();
-            if (_settingsToolButton != null)
+            if (_settingsToolButton != null && _sourcePath == null)
                 _settingsToolButton.Click += SettingsToolButton_Click;
 
             _backButton.Click += BackButton_Click;
@@ -243,7 +268,7 @@ namespace PowerShot.Controllers
                 (TextBlock)_window.FindName("FileNamePreview"),
                 (TextBlock)_window.FindName("NameConflictMessage"),
                 capturedAt, () => _currentDirectory);
-            _fileNameComposer.Initialize(_session);
+            _fileNameComposer.Initialize(_session, _sourcePath);
 
             if (_capturedBitmap != null) RedrawPreview();
 
@@ -434,7 +459,8 @@ namespace PowerShot.Controllers
         private void ExplorerListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             int count = _explorerListView.SelectedItems.Count;
-            if (_deleteButton != null) _deleteButton.IsEnabled = count > 0;
+            if (_deleteButton != null)
+                _deleteButton.IsEnabled = count > 0 && !ContainsSource(_explorerListView.SelectedItems.Cast<ExplorerItem>());
 
             if (_restoringSelection) return;
             foreach (ExplorerItem added in e.AddedItems) added.CaptureIdentity();
@@ -517,10 +543,18 @@ namespace PowerShot.Controllers
             if (!e.IsRepeat) DeleteButton_Click(sender, e);
         }
 
+        private bool ContainsSource(IEnumerable<ExplorerItem> items)
+        {
+            return _sourcePath != null && items.Any(item =>
+                string.Equals(item.FullPath, _sourcePath, StringComparison.OrdinalIgnoreCase) ||
+                (item.IsDirectory && _sourcePath.StartsWith(item.FullPath + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase)));
+        }
+
         private void DeleteButton_Click(object sender, RoutedEventArgs e)
         {
             var selectedItems = _explorerListView.SelectedItems.Cast<ExplorerItem>().ToList();
-            if (selectedItems.Count == 0) return;
+            if (selectedItems.Count == 0 || ContainsSource(selectedItems)) return;
 
             const int displayLimit = 5;
             string msg = string.Format("選択した {0} 件をごみ箱に移動しますか？\n\n", selectedItems.Count) +
@@ -606,6 +640,12 @@ namespace PowerShot.Controllers
             string format = _fileNameComposer.GetFormat();
             string fileName = _fileNameComposer.GetFileName();
 
+            if (_fileNameComposer.IsSourceName(fileName))
+            {
+                ShowNameConflict();
+                return;
+            }
+
             string error;
             bool nameConflict;
             try
@@ -625,12 +665,7 @@ namespace PowerShot.Controllers
 
             if (nameConflict)
             {
-                ((TabControl)_window.FindName("EditorTabs")).SelectedIndex = 0;
-                RefreshExplorer();
-                _fileNameComposer.SuggestAfterConflict();
-                if (_previewRedrawTimer != null && _previewRedrawTimer.IsEnabled)
-                    SaveSettingsAndRedraw();
-                _saveButton.Focus();
+                ShowNameConflict();
                 return;
             }
             if (error != null)
@@ -644,6 +679,16 @@ namespace PowerShot.Controllers
             _session.LastDirectory = _currentDirectory;
 
             _window.Close();
+        }
+
+        private void ShowNameConflict()
+        {
+            ((TabControl)_window.FindName("EditorTabs")).SelectedIndex = 0;
+            RefreshExplorer();
+            _fileNameComposer.SuggestAfterConflict();
+            if (_previewRedrawTimer != null && _previewRedrawTimer.IsEnabled)
+                SaveSettingsAndRedraw();
+            _saveButton.Focus();
         }
 
         private Bitmap RenderEditedImage()
@@ -819,7 +864,7 @@ namespace PowerShot.Controllers
 
         private void SaveSettings()
         {
-            ShowSettingsWarning(SettingsManager.Save(_settingsPath, _settings));
+            if (_sourcePath == null) ShowSettingsWarning(SettingsManager.Save(_settingsPath, _settings));
         }
 
         private void ShowSettingsWarning(string error)
