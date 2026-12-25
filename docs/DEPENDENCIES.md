@@ -88,7 +88,7 @@ graph TD
 | :--- | :--- | :--- |
 | `Program.cs` | 保存先の確認、常駐と終了の制御、ビューア起動処理の受け渡し | `TrayIcon`, `ViewerController`, `ClipboardWatcher`, `SettingsManager`, `SettingsWindowController`, `XamlLoader`, `SessionState`, `NativeMethods` |
 | `TrayIcon.cs` | 監視状態の表示、メニュー操作、ビューアの非同期起動 | `ClipboardWatcher`, `NativeMethods`, `System.Windows.Forms`, `System.Drawing` |
-| `ClipboardWatcher.cs` | クリップボード更新とホットキーの監視、一時停止と再開 | `MainWindowController`, `NativeMethods`, `XamlLoader`, `AppSettings`, `SessionState` |
+| `ClipboardWatcher.cs` | クリップボード監視、モニター撮影、編集画面への画像の受け渡しと解放、一時停止と再開 | `MainWindowController`, `NativeMethods`, `XamlLoader`, `AppSettings`, `SessionState`, `System.Drawing`, `System.Windows.Forms` |
 
 ### 2.3 UI コントローラー
 | ファイル | 役割 | 依存先 |
