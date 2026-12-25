@@ -5,18 +5,28 @@ using System.Windows;
 using System.Windows.Media.Imaging;
 using PowerShot.App;
 using PowerShot.Controllers;
+using PowerShot.Models;
 using Xunit;
 
 namespace PowerShot.Tests
 {
     public partial class SaveWindowTests
     {
-        private ClipboardWatcher CaptureWatcher(Func<uint> sequence, Action<Window, Bitmap, DateTime> open)
+        private ClipboardWatcher EditorWatcher(Func<uint> sequence, Action<Window, Bitmap, DateTime, SavedImageSource> open)
         {
             var views = _root.CreateSubdirectory("Views");
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Views", "MainWindow.xaml"),
                 Path.Combine(views.FullName, "MainWindow.xaml"));
             return new ClipboardWatcher(_root.FullName, _settings, _session, sequence, open);
+        }
+
+        private ClipboardWatcher CaptureWatcher(Func<uint> sequence, Action<Window, Bitmap, DateTime> open)
+        {
+            return EditorWatcher(sequence, (window, image, at, source) =>
+            {
+                Assert.Null(source);
+                open(window, image, at);
+            });
         }
 
         private static Bitmap MonitorImage()

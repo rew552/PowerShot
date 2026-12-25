@@ -100,26 +100,33 @@ namespace PowerShot.Utils
         private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int infoClass,
             out FileBasicInfo info, uint size);
 
+        internal static FileIdInfo? ReadFileId(SafeFileHandle handle)
+        {
+            const int fileIdInfo = 18;
+            FileIdInfo id;
+            if (handle.IsInvalid || !GetFileInformationByHandleEx(handle, fileIdInfo, out id,
+                (uint)Marshal.SizeOf(typeof(FileIdInfo))) || (id.IdLow == 0 && id.IdHigh == 0))
+                return null;
+            return id;
+        }
+
         internal static FileIdentity? ReadFileIdentity(string path)
         {
             const int fileBasicInfo = 0;
-            const int fileIdInfo = 18;
             const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
             const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
             // Request metadata only. Open directories and links without following the last link.
             using (var handle = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
                 FileMode.Open, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero))
             {
-                FileIdInfo id;
-                if (handle.IsInvalid || !GetFileInformationByHandleEx(handle, fileIdInfo, out id,
-                    (uint)Marshal.SizeOf(typeof(FileIdInfo))) || (id.IdLow == 0 && id.IdHigh == 0))
-                    return null;
+                var id = ReadFileId(handle);
+                if (!id.HasValue) return null;
 
                 // Copying over a file can keep its ID, creation time and last write time.
                 FileBasicInfo basic;
                 if (!GetFileInformationByHandleEx(handle, fileBasicInfo, out basic,
                     (uint)Marshal.SizeOf(typeof(FileBasicInfo)))) return null;
-                return new FileIdentity { Id = id, ChangeTime = basic.ChangeTime };
+                return new FileIdentity { Id = id.Value, ChangeTime = basic.ChangeTime };
             }
         }
     }

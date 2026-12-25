@@ -20,14 +20,16 @@ namespace PowerShot.App
         private bool _listening;
         private bool _hotkeyRegistered;
         private readonly Func<uint> _readSequence;
-        private readonly Action<Window, Bitmap, DateTime> _openWindow;
+        private readonly Action<Window, Bitmap, DateTime, SavedImageSource> _openWindow;
+        private readonly AppSettings _settings;
         private readonly string _scriptPath;
 
         private uint _lastClipboardSequence;
         private bool _isWindowOpen;
+        private bool _choosingImage;
 
         internal bool IsPaused { get; private set; }
-        internal bool IsEditing { get { return _isWindowOpen; } }
+        internal bool IsEditing { get { return _isWindowOpen || _choosingImage; } }
 
         public ClipboardWatcher(string scriptPath, AppSettings settings, SessionState session)
             : this(scriptPath, settings, session, NativeMethods.GetClipboardSequenceNumber)
@@ -35,13 +37,14 @@ namespace PowerShot.App
         }
 
         internal ClipboardWatcher(string scriptPath, AppSettings settings, SessionState session,
-            Func<uint> readSequence, Action<Window, Bitmap, DateTime> openWindow = null)
+            Func<uint> readSequence, Action<Window, Bitmap, DateTime, SavedImageSource> openWindow = null)
         {
             _scriptPath = scriptPath;
+            _settings = settings;
             _readSequence = readSequence;
-            _openWindow = openWindow ?? ((window, bitmap, capturedAt) =>
+            _openWindow = openWindow ?? ((window, bitmap, capturedAt, source) =>
             {
-                new MainWindowController(window, bitmap, scriptPath, settings, session, capturedAt);
+                new MainWindowController(window, bitmap, scriptPath, settings, session, capturedAt, null, source);
                 window.Show();
             });
         }
@@ -129,9 +132,60 @@ namespace PowerShot.App
             return IntPtr.Zero;
         }
 
+        // A file picker pumps messages too. Reserve the editor before showing it, even while paused.
+        internal void OpenSavedImage(Func<string, string> chooseImage)
+        {
+            if (IsEditing) return;
+            _choosingImage = true;
+            try
+            {
+                string folder = SettingsManager.ResolveSaveFolder(_scriptPath, _settings.SaveFolder);
+                string path = chooseImage(folder);
+                if (string.IsNullOrEmpty(path)) return;
+                SavedImageSource source;
+                Bitmap bitmap = ReadSavedImage(Path.GetFullPath(path), folder, out source);
+                ShowMainWindow(bitmap, DateTime.Now, source);
+            }
+            finally
+            {
+                _choosingImage = false;
+                if (!_isWindowOpen) _lastClipboardSequence = _readSequence();
+            }
+        }
+
+        private static Bitmap ReadSavedImage(string path, string folder, out SavedImageSource source)
+        {
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            if (extension != ".png" && extension != ".jpg" && extension != ".jpeg")
+                throw new NotSupportedException("PNG または JPEG の画像を選んでください。");
+
+            // Decode only the requested format and copy its pixels into an editable 32-bit bitmap.
+            // Indexed PNGs cannot be drawn on directly. Never keep the input stream in the editor.
+            using (var stream = File.OpenRead(path))
+            {
+                source = new SavedImageSource(stream, folder);
+                try
+                {
+                    const BitmapCreateOptions options = BitmapCreateOptions.PreservePixelFormat;
+                    BitmapDecoder decoder;
+                    if (extension == ".png")
+                        decoder = new PngBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
+                    else
+                        decoder = new JpegBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
+                    return BitmapSourceToBitmap(decoder.Frames[0]);
+                }
+                catch (Exception ex)
+                {
+                    if (!(ex is FileFormatException || ex is NotSupportedException ||
+                        ex is System.Runtime.InteropServices.COMException)) throw;
+                    throw new InvalidDataException("PNG・JPEG の形式と拡張子が合っているか、ファイルが破損していないか確認してください。", ex);
+                }
+            }
+        }
+
         internal void CaptureActiveMonitor(Func<Bitmap> capture)
         {
-            if (IsPaused || _isWindowOpen) return;
+            if (IsPaused || IsEditing) return;
             DateTime capturedAt = DateTime.Now;
             ShowMainWindow(capture(), capturedAt);
         }
@@ -171,13 +225,13 @@ namespace PowerShot.App
                 return;
             }
 
-            if (bitmap != null) ShowMainWindow(bitmap, capturedAt);
+            ShowMainWindow(bitmap, capturedAt);
         }
 
         internal BitmapSource ReadNewImage(uint sequence, Func<IDataObject> getData)
         {
             // Re-copying the same pixels is a new action. Ignore only repeated notifications.
-            if (IsPaused || _isWindowOpen || (sequence != 0 && sequence == _lastClipboardSequence)) return null;
+            if (IsPaused || IsEditing || (sequence != 0 && sequence == _lastClipboardSequence)) return null;
 
             // Check the formats and read the image from the same clipboard data object.
             IDataObject data = getData();
@@ -193,8 +247,8 @@ namespace PowerShot.App
             return source;
         }
 
-        // Both sources transfer ownership here. The editor still needs the original after Show returns.
-        private void ShowMainWindow(Bitmap bitmap, DateTime capturedAt)
+        // All sources transfer ownership here. The editor still needs the original after Show returns.
+        private void ShowMainWindow(Bitmap bitmap, DateTime capturedAt, SavedImageSource source = null)
         {
             _isWindowOpen = true;
             Window window = null;
@@ -214,7 +268,7 @@ namespace PowerShot.App
                         bitmap.Dispose();
                     }
                 };
-                _openWindow(window, bitmap, capturedAt);
+                _openWindow(window, bitmap, capturedAt, source);
             }
             catch
             {
@@ -271,11 +325,10 @@ namespace PowerShot.App
                 }
                 return bitmap;
             }
-            catch (Exception ex)
+            catch
             {
                 if (bitmap != null) bitmap.Dispose();
-                Console.WriteLine("  [Error] Bitmap への変換に失敗しました: " + ex.Message);
-                return null;
+                throw;
             }
         }
 

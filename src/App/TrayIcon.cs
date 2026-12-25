@@ -24,17 +24,25 @@ namespace PowerShot.App
 
         internal NotifyIcon Notification { get; private set; }
 
-        public TrayIcon(ClipboardWatcher watcher, Func<string> buildPage, Action<string> openPage, Action exit)
+        public TrayIcon(ClipboardWatcher watcher, Func<string> buildPage, Action<string> openPage, Action exit,
+            Func<string, string> chooseImage = null)
         {
             _watcher = watcher;
             _buildPage = buildPage;
             _openPage = openPage;
 
+            var edit = new ToolStripMenuItem("画像を開いて編集(&O)") { Name = "OpenImage" };
+            _menu.Opening += (s, e) => edit.Enabled = !_watcher.IsEditing;
+            edit.Click += (s, e) =>
+            {
+                try { _watcher.OpenSavedImage(chooseImage ?? ChooseImage); }
+                catch (Exception ex) { ShowError("画像を開けませんでした。", ex); }
+            };
             _viewer.Click += (s, e) => OpenViewer();
             _monitor.Click += (s, e) => ToggleMonitoring();
             var quit = new ToolStripMenuItem("PowerShot を終了(&X)") { Name = "Exit" };
             quit.Click += (s, e) => exit();
-            _menu.Items.AddRange(new ToolStripItem[] { _viewer, _monitor, new ToolStripSeparator(), quit });
+            _menu.Items.AddRange(new ToolStripItem[] { edit, _viewer, _monitor, new ToolStripSeparator(), quit });
 
             Notification = new NotifyIcon { ContextMenuStrip = _menu };
             Notification.MouseDoubleClick += (s, e) =>
@@ -42,6 +50,22 @@ namespace PowerShot.App
                 if (e.Button == MouseButtons.Left) OpenViewer();
             };
             UpdateStatus();
+        }
+
+        private static string ChooseImage(string folder)
+        {
+            using (var dialog = new OpenFileDialog
+            {
+                Title = "画像を開いて編集",
+                InitialDirectory = folder,
+                Filter = "PNG・JPEG 画像 (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg",
+                CheckFileExists = true,
+                Multiselect = false,
+                RestoreDirectory = true
+            })
+            {
+                return dialog.ShowDialog() == DialogResult.OK ? dialog.FileName : null;
+            }
         }
 
         private void ToggleMonitoring()

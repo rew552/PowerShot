@@ -67,6 +67,40 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void SavedImageMenuIsAvailableWhileMonitoringIsPaused()
+        {
+            WpfTest.Run(() =>
+            {
+                using var watcher = Watcher();
+                using var tray = new TrayIcon(watcher, () => "view.html", _ => { }, () => { });
+                var menu = tray.Notification.ContextMenuStrip;
+                var open = Assert.IsType<ToolStripMenuItem>(menu.Items["OpenImage"]);
+                Assert.Contains("画像を開いて編集", open.Text);
+                void RefreshMenu()
+                {
+                    var method = typeof(ToolStripDropDown).GetMethod("OnOpening",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+                    method.Invoke(menu, new object[] { new System.ComponentModel.CancelEventArgs() });
+                }
+
+                menu.Items["ToggleMonitoring"].PerformClick();
+                RefreshMenu();
+                Assert.True(watcher.IsPaused);
+                Assert.True(open.Enabled);
+                watcher.OpenSavedImage(_ =>
+                {
+                    RefreshMenu();
+                    Assert.False(open.Enabled);
+                    Assert.True(menu.Items["OpenViewer"].Enabled);
+                    return null;
+                });
+                RefreshMenu();
+                Assert.True(open.Enabled);
+                Assert.True(watcher.IsPaused);
+            });
+        }
+
+        [Fact]
         public void ViewerRunsOffTheUiThreadAndCanBeOpenedAgainWhilePaused()
         {
             WpfTest.Run(() =>
