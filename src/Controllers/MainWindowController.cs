@@ -235,7 +235,7 @@ namespace PowerShot.Controllers
             _cropController.Initialize();
             Annotations = new AnnotationController(_window,
                 _capturedBitmap == null ? System.Drawing.Size.Empty : _capturedBitmap.Size,
-                () => { ClearCopyFeedback(); RedrawPreview(); });
+                changed => { if (changed) ClearCopyFeedback(); RedrawPreview(); });
 
             CheckBox cropEnableBox = (CheckBox)_window.FindName("CropEnableCheckBox");
             Button resetCropButton = (Button)_window.FindName("ResetCropButton");
@@ -810,18 +810,16 @@ namespace PowerShot.Controllers
             OverlayRenderer.Apply(bmp, _settings, bounds);
             var origin = !isPreview && _settings.CropEnabled
                 ? _cropController.Selection.Location : System.Drawing.Point.Empty;
-            AnnotationRenderer.Apply(bmp, Annotations.Items, origin);
+            AnnotationRenderer.Apply(bmp, Annotations.Items, origin, isPreview ? Annotations.MovingItem : null);
         }
 
         // --- Window-level events ---
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control &&
-                !(e.OriginalSource is System.Windows.Controls.Primitives.TextBoxBase))
+            if (Annotations.TryHistoryShortcut(e.Key, Keyboard.Modifiers, e.OriginalSource, e.IsRepeat))
             {
                 e.Handled = true;
-                if (!e.IsRepeat) Annotations.Undo();
                 return;
             }
             if (e.Key != Key.C || Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift)) return;

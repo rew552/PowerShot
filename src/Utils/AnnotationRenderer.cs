@@ -10,7 +10,7 @@ namespace PowerShot.Utils
     {
         public static readonly Color Accent = Color.FromArgb(223, 36, 54);
 
-        public static void Apply(Bitmap target, IReadOnlyList<Annotation> items, Point origin)
+        public static void Apply(Bitmap target, IReadOnlyList<Annotation> items, Point origin, Annotation moving = null)
         {
             if (items.Count == 0) return;
             using (Graphics g = Graphics.FromImage(target))
@@ -19,6 +19,7 @@ namespace PowerShot.Utils
                 g.TranslateTransform(-origin.X, -origin.Y);
                 foreach (Annotation item in items)
                 {
+                    if (item == moving) continue;
                     switch (item.Tool)
                     {
                         case AnnotationTool.Frame:
@@ -45,7 +46,7 @@ namespace PowerShot.Utils
                 g.SmoothingMode = SmoothingMode.None;
                 g.CompositingMode = CompositingMode.SourceCopy;
                 foreach (Annotation item in items)
-                    if (item.Tool == AnnotationTool.Redact) g.FillRectangle(Brushes.Black, item.Bounds);
+                    if (item != moving && item.Tool == AnnotationTool.Redact) g.FillRectangle(Brushes.Black, item.Bounds);
             }
         }
 

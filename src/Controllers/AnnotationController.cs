@@ -3,10 +3,8 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Media;
-using System.Windows.Shapes;
+using System.Windows.Input;
 using PowerShot.Models;
-using PowerShot.Utils;
 using ImageSize = System.Drawing.Size;
 
 namespace PowerShot.Controllers
@@ -15,53 +13,78 @@ namespace PowerShot.Controllers
     {
         private readonly Canvas _canvas;
         private readonly Button _undo;
+        private readonly Button _redo;
         private readonly TextBlock _nextLabel;
         private readonly ImageSize _image;
-        private readonly Action _redraw;
-        private readonly List<Annotation> _items = new List<Annotation>();
+        private readonly Action<bool> _redraw;
+        private readonly AnnotationPreview _preview;
+        private readonly AnnotationHistory _history = new AnnotationHistory();
         private ToggleButton _selected;
         private AnnotationTool _tool;
-        private int _nextNumber = 1;
         private Point _start;
-        private Path _draft;
+        private int _selection = -1;
+        private AnnotationPart _part;
+        private bool _dragging;
         private Annotation _pending;
 
-        public IReadOnlyList<Annotation> Items { get { return _items; } }
+        public IReadOnlyList<Annotation> Items { get { return _history.Items; } }
 
-        public AnnotationController(Window window, ImageSize image, Action redraw)
+        // Remove the old position from the background once, only while the drag is visible.
+        public Annotation MovingItem { get { return _selection >= 0 && _pending != null ? Items[_selection] : null; } }
+
+        public AnnotationController(Window window, ImageSize image, Action<bool> redraw)
         {
             _image = image;
             _redraw = redraw;
             _canvas = (Canvas)window.FindName("AnnotationCanvas");
+            _preview = new AnnotationPreview(_canvas, (Viewbox)window.FindName("PreviewViewbox"));
             _undo = (Button)window.FindName("UndoAnnotationButton");
+            _redo = (Button)window.FindName("RedoAnnotationButton");
             _nextLabel = (TextBlock)window.FindName("NextAnnotationNumber");
+            var toolbar = (DockPanel)window.FindName("AnnotationToolbar");
+            var undoLabel = (TextBlock)window.FindName("UndoAnnotationLabel");
+            var redoLabel = (TextBlock)window.FindName("RedoAnnotationLabel");
+            toolbar.SizeChanged += (s, e) =>
+            {
+                // Keep all tools accessible in the 720-pixel editor.
+                undoLabel.Visibility = redoLabel.Visibility = e.NewSize.Width >= 540
+                    ? Visibility.Visible : Visibility.Collapsed;
+            };
             if (image.IsEmpty)
             {
-                ((DockPanel)window.FindName("AnnotationToolbar")).IsEnabled = false;
+                toolbar.IsEnabled = false;
                 return;
             }
 
             _canvas.Width = image.Width;
             _canvas.Height = image.Height;
+            BindTool(window, "SelectTool", AnnotationTool.Select);
             BindTool(window, "RedactTool", AnnotationTool.Redact);
             BindTool(window, "FrameTool", AnnotationTool.Frame);
             BindTool(window, "ArrowTool", AnnotationTool.Arrow);
             BindTool(window, "NumberTool", AnnotationTool.Number);
             _undo.Click += (s, e) => Undo();
+            _redo.Click += (s, e) => Redo();
             _canvas.MouseLeftButtonDown += (s, e) =>
             {
                 _canvas.Focus();
-                if (_tool != AnnotationTool.Number && !_canvas.CaptureMouse()) return;
                 BeginDrag(e.GetPosition(_canvas));
+                if (_dragging && !_canvas.CaptureMouse()) CancelDrag();
                 e.Handled = true;
             };
             _canvas.MouseMove += (s, e) =>
             {
-                if (_draft != null) DragTo(e.GetPosition(_canvas));
+                var p = e.GetPosition(_canvas);
+                if (_dragging) DragTo(p);
+                else if (_tool == AnnotationTool.Select)
+                {
+                    int index;
+                    SetCursor(HitTest(p, out index));
+                }
             };
             _canvas.MouseLeftButtonUp += (s, e) =>
             {
-                if (_draft == null) return;
+                if (!_dragging) return;
                 DragTo(e.GetPosition(_canvas));
                 Commit();
                 e.Handled = true;
@@ -77,12 +100,14 @@ namespace PowerShot.Controllers
                 Deactivate();
                 _selected = button;
                 _tool = tool;
+                _canvas.Cursor = tool == AnnotationTool.Select ? Cursors.Arrow : Cursors.Cross;
                 _canvas.Visibility = Visibility.Visible;
                 _canvas.Focus();
             };
             button.Unchecked += (s, e) =>
             {
                 CancelDrag();
+                ClearSelection();
                 _selected = null;
                 _canvas.Visibility = Visibility.Collapsed;
             };
@@ -95,92 +120,158 @@ namespace PowerShot.Controllers
             return true;
         }
 
+        private void ClearSelection()
+        {
+            _selection = -1;
+            _preview.Select(null);
+        }
+
+        private AnnotationPart HitTest(Point p, out int index)
+        {
+            index = -1;
+            var fallback = AnnotationPart.None;
+            // Test in reverse paint order. An actual mark beats a nearby grab margin,
+            // even when that margin belongs to a redaction. Empty frame interiors come last.
+            for (int pass = 0; pass < 2; pass++)
+            for (int i = Items.Count - 1; i >= 0; i--)
+            {
+                var item = Items[i];
+                if ((item.Tool == AnnotationTool.Redact) != (pass == 0)) continue;
+                var part = item.HitTest(p, _preview.HitMargin);
+                if (part == AnnotationPart.None) continue;
+                var exact = item.HitTest(p, 0);
+                if (exact != AnnotationPart.None && exact != AnnotationPart.Interior)
+                {
+                    index = i;
+                    return part;
+                }
+                if (index < 0 || (fallback == AnnotationPart.Interior && part != AnnotationPart.Interior))
+                {
+                    index = i;
+                    fallback = part;
+                }
+            }
+            return fallback == AnnotationPart.Interior ? AnnotationPart.Move : fallback;
+        }
+
+        private void SetCursor(AnnotationPart part)
+        {
+            switch (part)
+            {
+                case AnnotationPart.TopLeft:
+                case AnnotationPart.BottomRight: _canvas.Cursor = Cursors.SizeNWSE; break;
+                case AnnotationPart.TopRight:
+                case AnnotationPart.BottomLeft: _canvas.Cursor = Cursors.SizeNESW; break;
+                case AnnotationPart.Start:
+                case AnnotationPart.End: _canvas.Cursor = Cursors.Cross; break;
+                case AnnotationPart.Move: _canvas.Cursor = Cursors.SizeAll; break;
+                default: _canvas.Cursor = Cursors.Arrow; break;
+            }
+        }
+
         internal void BeginDrag(Point start)
         {
-            if (_selected == null) return;
+            if (_selected == null || _dragging) return;
             if (_tool == AnnotationTool.Number)
             {
-                Add(Annotation.Create(_tool, start, start, _image, _nextNumber));
+                _history.Record(Items.Count, Annotation.Create(_tool, start, start, _image, _history.NextNumber));
+                UpdatePreview();
                 return;
             }
-            _start = start;
-            var red = AnnotationRenderer.Accent;
-            _draft = new Path
+            if (_tool == AnnotationTool.Select)
             {
-                Fill = _tool == AnnotationTool.Redact ? Brushes.Black : new SolidColorBrush(Color.FromRgb(red.R, red.G, red.B)),
-                IsHitTestVisible = false
-            };
-            _canvas.Children.Add(_draft);
+                _part = HitTest(start, out _selection);
+                SetCursor(_part);
+                _preview.Select(_selection < 0 ? null : Items[_selection]);
+                if (_selection < 0) return;
+            }
+            _start = start;
+            _dragging = true;
         }
 
         internal void DragTo(Point end)
         {
-            if (_draft == null) return;
-            _pending = Annotation.Create(_tool, _start, end, _image, 0);
-            _draft.Data = _pending == null ? null : DraftGeometry(_pending);
-        }
-
-        // While dragging, update just one vector shape instead of cloning the image per mouse move.
-        private static Geometry DraftGeometry(Annotation item)
-        {
-            if (item.Tool == AnnotationTool.Arrow)
+            if (!_dragging) return;
+            if (_selection < 0)
             {
-                var arrow = new StreamGeometry();
-                using (var context = arrow.Open())
-                {
-                    context.BeginFigure(new Point(item.Arrow[0].X, item.Arrow[0].Y), true, true);
-                    for (int i = 1; i < item.Arrow.Length; i++)
-                        context.LineTo(new Point(item.Arrow[i].X, item.Arrow[i].Y), true, false);
-                }
-                return arrow;
+                _pending = Annotation.Create(_tool, _start, end, _image, 0);
             }
-            var r = item.Bounds;
-            var shape = new GeometryGroup { FillRule = FillRule.EvenOdd };
-            shape.Children.Add(new RectangleGeometry(new Rect(r.X, r.Y, r.Width, r.Height)));
-            var inner = item.Interior;
-            if (!inner.IsEmpty)
-                shape.Children.Add(new RectangleGeometry(new Rect(inner.X, inner.Y, inner.Width, inner.Height)));
-            return shape;
+            else
+            {
+                var original = Items[_selection];
+                var next = original.Adjust(_part, end - _start, _image);
+                if (_pending == null && next == original) return;
+                bool firstMove = _pending == null;
+                _pending = next;
+                if (firstMove) _redraw(false);
+                _preview.Select(next);
+            }
+            _preview.Draw(_pending, Items);
         }
 
         public bool CancelDrag()
         {
-            if (_draft == null) return false;
-            _canvas.Children.Remove(_draft);
-            _draft = null;
-            _pending = null;
-            if (_canvas.IsMouseCaptured) _canvas.ReleaseMouseCapture();
+            if (!_dragging) return false;
+            FinishDrag(false);
             return true;
         }
 
         public void Commit()
         {
-            var item = _pending;
-            CancelDrag();
-            if (item != null) Add(item);
+            if (_dragging) FinishDrag(true);
         }
 
-        private void Add(Annotation item)
+        private void FinishDrag(bool commit)
         {
-            _items.Add(item);
-            if (item.Tool == AnnotationTool.Number) _nextNumber++;
-            UpdatePreview();
+            var original = MovingItem;
+            var item = _pending;
+            _dragging = false;
+            _pending = null;
+            if (_canvas.IsMouseCaptured) _canvas.ReleaseMouseCapture();
+            _preview.Clear();
+            if (commit && item != null && item != original)
+            {
+                _history.Record(_selection < 0 ? Items.Count : _selection, item);
+                UpdatePreview();
+            }
+            else if (original != null) _redraw(false);
+            if (_selection >= 0) _preview.Select(Items[_selection]);
+        }
+
+        internal bool TryHistoryShortcut(Key key, ModifierKeys modifiers, object source, bool repeat)
+        {
+            if (modifiers != ModifierKeys.Control || (key != Key.Z && key != Key.Y) || source is TextBoxBase)
+                return false;
+            if (!repeat)
+            {
+                if (key == Key.Z) Undo();
+                else Redo();
+            }
+            return true;
         }
 
         public void Undo()
         {
-            if (CancelDrag() || _items.Count == 0) return;
-            int last = _items.Count - 1;
-            if (_items[last].Tool == AnnotationTool.Number) _nextNumber--;
-            _items.RemoveAt(last);
+            if (CancelDrag() || !_history.CanUndo) return;
+            ClearSelection();
+            _history.Undo();
+            UpdatePreview();
+        }
+
+        public void Redo()
+        {
+            if (CancelDrag() || !_history.CanRedo) return;
+            ClearSelection();
+            _history.Redo();
             UpdatePreview();
         }
 
         private void UpdatePreview()
         {
-            _nextLabel.Text = _nextNumber.ToString();
-            _undo.IsEnabled = _items.Count > 0;
-            _redraw();
+            _nextLabel.Text = _history.NextNumber.ToString();
+            _undo.IsEnabled = _history.CanUndo;
+            _redo.IsEnabled = _history.CanRedo;
+            _redraw(true);
         }
     }
 }
