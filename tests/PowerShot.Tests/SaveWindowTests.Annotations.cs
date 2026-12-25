@@ -50,7 +50,7 @@ namespace PowerShot.Tests
                 Assert.Equal(Visibility.Visible, crop.Visibility);
 
                 ToggleButton previous = null;
-                foreach (var name in new[] { "RedactTool", "FrameTool", "ArrowTool", "NumberTool" })
+                foreach (var name in new[] { "SelectTool", "RedactTool", "FrameTool", "ArrowTool", "NumberTool" })
                 {
                     var tool = Assert.IsType<ToggleButton>(window.FindName(name));
                     Assert.False(tool.IsChecked);
@@ -96,7 +96,7 @@ namespace PowerShot.Tests
                     Rect toolbar = Bounds("AnnotationToolbar");
                     Assert.True(toolbar.Bottom <= image.Top && toolbar.Right <= Bounds("EditorTabs").Left);
                     double left = toolbar.Left;
-                    foreach (var name in new[] { "RedactTool", "FrameTool", "ArrowTool", "NumberTool", "UndoAnnotationButton" })
+                    foreach (var name in new[] { "SelectTool", "RedactTool", "FrameTool", "ArrowTool", "NumberTool", "UndoAnnotationButton", "RedoAnnotationButton" })
                     {
                         Rect area = Bounds(name);
                         Assert.True(area.Width > 0 && area.Height > 0 && area.Left >= left && toolbar.Contains(area));

@@ -453,23 +453,44 @@
         
                 <!-- ===== LEFT COLUMN: Annotation tools and image preview ===== -->
                 <DockPanel x:Name="AnnotationToolbar" Height="32" Margin="0,4,8,8">
+                    <Button x:Name="RedoAnnotationButton" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}"
+                            Height="32" MinWidth="32" Margin="4,0,0,0" Padding="7,0" IsEnabled="False"
+                            AutomationProperties.Name="注釈をやり直す" AutomationProperties.AcceleratorKey="Ctrl+Y"
+                            ToolTip="取り消した注釈操作をやり直す (Ctrl+Y)" ToolTipService.ShowOnDisabled="True">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M 10,1 L 15,6 10,11 M 15,6 H 7 Q 1,6 1,12 V 14"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.6" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="RedoAnnotationLabel" Margin="7,0,0,0" Text="やり直し" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="UndoAnnotationButton" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}"
-                            Height="32" Width="100" Margin="4,0,0,0" Padding="0" IsEnabled="False"
+                            Height="32" MinWidth="32" Margin="4,0,0,0" Padding="7,0" IsEnabled="False"
                             AutomationProperties.Name="注釈を取り消す" AutomationProperties.AcceleratorKey="Ctrl+Z"
-                            ToolTip="直前の注釈を取り消す (Ctrl+Z)">
+                            ToolTip="直前の注釈操作を取り消す (Ctrl+Z)" ToolTipService.ShowOnDisabled="True">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="M 6,1 L 1,6 6,11 M 1,6 H 9 Q 15,6 15,12 V 14"
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.6" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                            <TextBlock Text="取り消し"/>
+                                  StrokeThickness="1.6" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="UndoAnnotationLabel" Margin="7,0,0,0" Text="取り消し" Visibility="Collapsed"/>
                         </StackPanel>
                     </Button>
-                    <UniformGrid Columns="4" Rows="1">
+                    <UniformGrid Columns="5" Rows="1">
+                        <ToggleButton x:Name="SelectTool" Style="{StaticResource AnnotationTool}"
+                                      AutomationProperties.Name="注釈を選択"
+                                      ToolTip="注釈をドラッグして移動。四隅でサイズを変更し、矢印は両端で調整">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                      Data="M 1,0 L 13,9 8,9 11,15 8,16 5,10 1,14 Z"
+                                      VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock Text="選択"/>
+                            </StackPanel>
+                        </ToggleButton>
                         <ToggleButton x:Name="RedactTool" Style="{StaticResource AnnotationTool}"
                                       AutomationProperties.Name="黒塗り" ToolTip="隠したい範囲をドラッグ。もう一度押すと解除">
                             <StackPanel Orientation="Horizontal">
                                 <Rectangle Width="15" Height="12" RadiusX="1" RadiusY="1" Fill="Black"
-                                           Stroke="#D6D6D6" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                           Stroke="#D6D6D6" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                 <TextBlock Text="黒塗り"/>
                             </StackPanel>
                         </ToggleButton>
@@ -514,7 +535,7 @@
                         Margin="0,0,8,0">
                     <!-- Fit the preview to the space left after the editor has been measured. -->
                     <Canvas x:Name="PreviewHost">
-                        <Viewbox Stretch="Uniform" Width="{Binding ActualWidth, ElementName=PreviewHost}"
+                        <Viewbox x:Name="PreviewViewbox" Stretch="Uniform" Width="{Binding ActualWidth, ElementName=PreviewHost}"
                                  Height="{Binding ActualHeight, ElementName=PreviewHost}">
                             <Grid>
                                 <Image x:Name="PreviewImage" RenderOptions.BitmapScalingMode="HighQuality"/>
