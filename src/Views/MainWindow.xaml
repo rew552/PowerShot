@@ -607,6 +607,11 @@
                               ScrollViewer.HorizontalScrollBarVisibility="Auto"
                               VirtualizingPanel.IsVirtualizing="False"
                               SelectionMode="Extended">
+                        <ListView.Resources>
+                            <ContextMenu x:Key="FileNameMenu">
+                                <MenuItem x:Name="ReuseFileNameMenuItem" Header="この名前を引き継ぐ"/>
+                            </ContextMenu>
+                        </ListView.Resources>
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="Foreground" Value="#F1F1F1"/>
@@ -630,6 +635,12 @@
                                         </ControlTemplate>
                                     </Setter.Value>
                                 </Setter>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsDirectory}" Value="False">
+                                        <Setter Property="ContextMenu" Value="{StaticResource FileNameMenu}"/>
+                                        <Setter Property="ToolTip" Value="右クリックのメニューから名前を引き継げます"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
                             </Style>
                         </ListView.ItemContainerStyle>
                         <ListView.View>

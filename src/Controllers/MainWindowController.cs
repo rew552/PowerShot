@@ -142,6 +142,15 @@ namespace PowerShot.Controllers
             _explorerListView.KeyDown += ExplorerListView_KeyDown;
             _explorerListView.SelectionChanged += ExplorerListView_SelectionChanged;
             _explorerListView.PreviewMouseLeftButtonUp += ExplorerListView_PreviewMouseLeftButtonUp;
+            var fileNameMenu = (ContextMenu)_explorerListView.Resources["FileNameMenu"];
+            ((MenuItem)_window.FindName("ReuseFileNameMenuItem")).Click += (s, e) =>
+            {
+                // A right-click can target a different row from the first selected item.
+                var row = fileNameMenu.PlacementTarget as ListViewItem;
+                var item = row == null ? null : row.Content as ExplorerItem;
+                if (item != null && !item.IsDirectory && _explorerListView.Items.Contains(item))
+                    _fileNameComposer.ApplyFromFileName(item.Name, explicitRequest: true);
+            };
 
             if (_newFolderButton != null) _newFolderButton.Click += NewFolderButton_Click;
             if (_createFolderButton != null) _createFolderButton.Click += CreateFolderButton_Click;
@@ -258,7 +267,7 @@ namespace PowerShot.Controllers
             UpdatePathDisplay();
             WatchDirectory();
             RefreshExplorer();
-            _fileNameComposer.Refresh();
+            _fileNameComposer.RefreshIfAutomatic();
         }
 
         private void UpdatePathDisplay()

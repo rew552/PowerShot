@@ -97,7 +97,7 @@ graph TD
 | `AnnotationController.cs` | 注釈ツールの選択、描画中の図形、番号と取り消しの管理 | `Annotation`, `AnnotationRenderer`, WPF |
 | `CropController.cs` | プレビュー画像上のトリミング範囲選択ロジック | - |
 | `OverlayController.cs` | テキスト・システム情報の重畳設定管理 | `ComboBoxHelper` |
-| `FileNameComposer.cs` | 保存ファイル名の自動生成・連番管理 | `SequenceManager`, `FileManager` |
+| `FileNameComposer.cs` | 保存名の生成、連番の更新と手入力後の自動引き継ぎの制御 | `SequenceManager`, `FileNamingLogic`, `FileManager` |
 | `SettingsWindowController.cs` | 保存先の検証、設定の反映、起動時の再読み込みと復旧 | `AppSettings`, `SettingsManager` |
 | `PreviewLauncher.cs` | 既存ファイルのプレビュー表示 | `XamlLoader` |
 
@@ -115,7 +115,7 @@ graph TD
 | `ComboBoxHelper.cs` | ComboBox の Tag ベース選択ヘルパー | - |
 | `SettingsManager.cs` | 保存先の検証、`settings.json` の読み書き、復旧時の退避 | `AppSettings`, `DataContractJsonSerializer`, `JsonReaderWriterFactory`, `System.Xml` |
 | `AppSettings.cs` | `settings.json` のデータ構造定義 | `System.Runtime.Serialization` |
-| `SessionState.cs` | 前回のディレクトリ、現在の連番など実行時状態の保持 | - |
+| `SessionState.cs` | 前回の保存先、接頭辞、連番の桁数または日時指定、保存形式の保持 | - |
 | `ExplorerItem.cs` | 一覧の表示情報と選択時からの変更の照合 | `FileSystemInfo`, `IconHelper`, `NativeMethods` |
 
 ## 3. HTML Viewer（トレイと単独起動で共用）
