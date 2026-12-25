@@ -70,6 +70,42 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void StandaloneViewerLeavesThePreviousPageAloneUntilSettingsCanBeRead()
+        {
+            string src = Path.Combine(_testDir, "src");
+            var views = Directory.CreateDirectory(Path.Combine(src, "Views"));
+            File.WriteAllText(Path.Combine(views.FullName, "viewer_template.html"), "\"[[FOLDER_DATA]]\"");
+            string path = Path.Combine(src, "settings.json");
+            string page = Path.Combine(src, ".powershot_viewer.html");
+            File.WriteAllText(page, "previous page");
+            File.WriteAllText(path, "{");
+            Assert.Throws<SettingsLoadException>(() => ViewerController.BuildStandalonePage(_testDir));
+
+            Assert.Null(SettingsManager.Save(path, AppSettings.Default().WithSaveOptions("MyProject", 96)));
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Throws<SettingsLoadException>(() => ViewerController.BuildStandalonePage(_testDir));
+            Assert.Equal("previous page", File.ReadAllText(page));
+            Assert.False(Directory.Exists(Path.Combine(_testDir, "Screenshots")));
+
+            var requested = Directory.CreateDirectory(Path.Combine(_testDir, "MyProject"));
+            File.WriteAllText(Path.Combine(requested.FullName, "first.jpg"), "");
+            Assert.Equal(page, ViewerController.BuildStandalonePage(_testDir, true));
+            Assert.Contains("first.jpg", File.ReadAllText(page));
+            Assert.False(Directory.Exists(Path.Combine(_testDir, "Screenshots")));
+        }
+
+        [Fact]
+        public void StandaloneViewerOnFirstRunDoesNotCreateSettings()
+        {
+            string src = Path.Combine(_testDir, "src");
+            var views = Directory.CreateDirectory(Path.Combine(src, "Views"));
+            File.WriteAllText(Path.Combine(views.FullName, "viewer_template.html"), "\"[[FOLDER_DATA]]\"");
+            var page = ViewerController.BuildStandalonePage(_testDir);
+            Assert.Contains("Screenshots", File.ReadAllText(page));
+            Assert.False(File.Exists(Path.Combine(src, "settings.json")));
+        }
+
+        [Fact]
         public void MissingTemplateDoesNotOpenAnOutOfDatePage()
         {
             string src = Directory.CreateDirectory(Path.Combine(_testDir, "src")).FullName;
