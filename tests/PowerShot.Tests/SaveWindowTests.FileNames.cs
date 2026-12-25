@@ -21,6 +21,16 @@ namespace PowerShot.Tests
             return Assert.IsType<ListViewItem>(list.ItemContainerGenerator.ContainerFromItem(item));
         }
 
+        private static MenuItem OpenNameMenu(Window window, ListViewItem row)
+        {
+            var menu = Assert.IsType<ContextMenu>(row.ContextMenu);
+            menu.PlacementTarget = row;
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            var command = Assert.IsType<MenuItem>(window.FindName("ReuseFileNameMenuItem"));
+            Assert.Contains(command, menu.Items.Cast<object>());
+            return command;
+        }
+
         [Fact]
         public void SelectingAndClearingAFileKeepsTheTypedNameAndNextSessionPrefix()
         {
@@ -110,16 +120,94 @@ namespace PowerShot.Tests
                 ((TextBox)window.FindName("PrefixTextBox")).Text = "手順";
                 list.SelectedItems.Add(other.Content);
                 list.SelectedItems.Add(row.Content);
-                var menu = Assert.IsType<ContextMenu>(row.ContextMenu);
-                menu.PlacementTarget = row;
-                var command = Assert.IsType<MenuItem>(window.FindName("ReuseFileNameMenuItem"));
-                Assert.Contains(command, menu.Items.Cast<object>());
+                var command = OpenNameMenu(window, row);
                 Assert.Equal("この名前を引き継ぐ", command.Header);
                 Assert.Equal("手順_001.png", preview.Text);
                 command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert.Equal(expected, preview.Text);
                 list.SelectedItems.Remove(row.Content);
                 Assert.Equal(expected, preview.Text);
+            });
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void OpenNameMenuFollowsItsUnchangedFileAcrossWatcherRefresh(bool selected)
+        {
+            File.WriteAllText(Output("先頭_003.png"), "first");
+            File.WriteAllText(Output("対象_014.jpg"), "target");
+            WithEditor((window, _) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "手順";
+                var target = ExplorerRow(window, "対象_014.jpg");
+                list.SelectedItems.Add(ExplorerRow(window, "先頭_003.png").Content);
+                if (selected) list.SelectedItems.Add(target.Content);
+                var command = OpenNameMenu(window, target);
+
+                File.WriteAllText(Output("対象_016.png"), "new");
+                WaitFor(() => list.Items.Count == 3);
+                var preview = (TextBlock)window.FindName("FileNamePreview");
+                Assert.Equal("手順_001.png", preview.Text);
+                command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal("対象_017.png", preview.Text);
+            });
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void OpenNameMenuRejectsAReplacementWithTheSameMetadata(bool refresh)
+        {
+            string path = Output("対象_014.jpg");
+            File.WriteAllText(path, "original");
+            WithEditor((window, _) =>
+            {
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "手順";
+                var row = ExplorerRow(window, "対象_014.jpg");
+                ((ListView)window.FindName("ExplorerListView")).SelectedItem = row.Content;
+                var command = OpenNameMenu(window, row);
+                ReplaceWithSameMetadata(path);
+                if (refresh) RefreshList(window);
+
+                command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal("手順_001.png", ((TextBlock)window.FindName("FileNamePreview")).Text);
+            });
+        }
+
+        [Fact]
+        public void OpeningTheNameMenuDoesNotRetargetASelectionAfterReplacement()
+        {
+            string path = Output("対象_014.jpg");
+            File.WriteAllText(path, "original");
+            WithEditor((window, _) =>
+            {
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "手順";
+                var row = ExplorerRow(window, "対象_014.jpg");
+                var selected = (ExplorerItem)row.Content;
+                ((ListView)window.FindName("ExplorerListView")).SelectedItem = selected;
+                ReplaceWithSameMetadata(path);
+                var command = OpenNameMenu(window, row);
+
+                Assert.False(selected.IsCurrent());
+                command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal("手順_001.png", ((TextBlock)window.FindName("FileNamePreview")).Text);
+            });
+        }
+
+        [Fact]
+        public void OpenNameMenuIgnoresDeletionBeforeTheWatcherRefreshes()
+        {
+            string path = Output("対象_014.jpg");
+            File.WriteAllText(path, "original");
+            WithEditor((window, _) =>
+            {
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "手順";
+                var command = OpenNameMenu(window, ExplorerRow(window, "対象_014.jpg"));
+                File.Delete(path);
+                command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal("手順_001.png", ((TextBlock)window.FindName("FileNamePreview")).Text);
             });
         }
 
@@ -131,12 +219,11 @@ namespace PowerShot.Tests
             {
                 ((TextBox)window.FindName("PrefixTextBox")).Text = "手順";
                 var row = ExplorerRow(window, "前_003.jpg");
-                var menu = row.ContextMenu;
-                menu.PlacementTarget = row;
+                var command = OpenNameMenu(window, row);
                 File.Move(Output("前_003.jpg"), Output("後_004.jpg"));
                 RefreshList(window);
                 ((ListView)window.FindName("ExplorerListView")).SelectedIndex = 0;
-                ((MenuItem)window.FindName("ReuseFileNameMenuItem")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert.Equal("手順_001.png", ((TextBlock)window.FindName("FileNamePreview")).Text);
             });
         }

@@ -40,7 +40,7 @@ namespace PowerShot.Models
             };
         }
 
-        // Only selected rows need a file handle. Retain the ID, never the handle.
+        // Only selections and the context menu target need an ID. Never retain a file handle.
         internal void CaptureIdentity()
         {
             _identity = NativeMethods.ReadFileIdentity(FullPath);
@@ -60,6 +60,15 @@ namespace PowerShot.Models
             var current = FromFileSystemInfo(info);
             current.CaptureIdentity();
             return Matches(current);
+        }
+
+        internal bool CanReuseName(ExplorerItem listed)
+        {
+            if (IsDirectory || listed.IsDirectory || FullPath != listed.FullPath) return false;
+            // Check the file itself in case a replacement has not reached the watcher yet.
+            if (_identity.HasValue) return IsCurrent();
+            // Without file IDs, never transfer a menu action to a newly loaded row.
+            return ReferenceEquals(this, listed) && File.Exists(FullPath);
         }
     }
 }
