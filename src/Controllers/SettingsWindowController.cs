@@ -10,9 +10,9 @@ namespace PowerShot.Controllers
 {
     public class SettingsWindowController
     {
-        private Window _window;
-        private AppSettings _settings;
-        private string _settingsPath;
+        private readonly Window _window;
+        private readonly AppSettings _settings;
+        private readonly string _settingsPath;
         private readonly SettingsLoadException _failure;
 
         private TextBox _saveFolderTextBox;
@@ -27,22 +27,21 @@ namespace PowerShot.Controllers
         private Button _closeToolButton;
         private Grid _titleBarGrid;
 
-        private int _previewDigits;
         public bool SettingsChanged { get; private set; }
         internal bool RetryRequested { get; private set; }
         internal string BackupPath { get; private set; }
 
+        // Keep the existing public signature for callers that still supply a sequence width.
         public SettingsWindowController(Window window, AppSettings settings, string settingsPath, int previewDigits)
-            : this(window, settings, settingsPath, previewDigits, null) { }
+            : this(window, settings, settingsPath) { }
 
-        internal SettingsWindowController(Window window, AppSettings settings, string settingsPath, int previewDigits,
-            SettingsLoadException failure)
+        internal SettingsWindowController(Window window, AppSettings settings, string settingsPath,
+            SettingsLoadException failure = null)
         {
             _failure = failure;
             _window = window;
             _settings = settings;
             _settingsPath = settingsPath;
-            _previewDigits = previewDigits > 0 ? previewDigits : 4;
             SettingsChanged = false;
 
             FindControls();

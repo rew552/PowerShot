@@ -30,7 +30,7 @@ namespace PowerShot.Tests
             WpfTest.Run(() =>
             {
                 var window = XamlLoader.LoadWindow(AppContext.BaseDirectory, "SettingsWindow");
-                var controller = new SettingsWindowController(window, _settings, _path, 3, failure);
+                var controller = new SettingsWindowController(window, _settings, _path, failure);
                 try { test(window, controller); }
                 finally { if (!controller.SettingsChanged) window.Close(); }
             });
