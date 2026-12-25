@@ -457,5 +457,124 @@ namespace PowerShot.Tests
                 }
             }, 3840, 2160);
         }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void SelectedArrowHandleOverRedactionAdjustsOnlyTheEndpoint(bool start)
+        {
+            BitmapSource copy = null;
+            WithEditor((window, editor) =>
+            {
+                SelectTool(window, "RedactTool");
+                Draw(editor, 140, 60, 240, 140);
+                SelectTool(window, "ArrowTool");
+                Draw(editor, start ? 180 : 40, 90, start ? 40 : 180, 90);
+                var items = editor.Annotations.Items;
+                var mask = items[0];
+                var original = Pixels(Preview(window));
+                SelectTool(window, "SelectTool");
+                Draw(editor, 80, 90, 80, 90);
+                Draw(editor, 180, 90, 270, 180);
+                Assert.Same(mask, items[0]);
+                Assert.Equal(new Point(270, 180), start ? items[1].Start : items[1].End);
+                Assert.Equal(new Point(40, 90), start ? items[1].End : items[1].Start);
+                StepHistory(window);
+                Assert.Equal(original, Pixels(Preview(window)));
+                StepHistory(window, true);
+                Copy(window);
+                Save(window);
+                Assert.True(editor.Saved);
+                using var file = File.OpenRead(Output("SS_20261220_101112.png"));
+                var saved = BitmapFrame.Create(file);
+                Assert.Equal(Pixels(copy), Pixels(saved));
+                var region = Pixels(new CroppedBitmap(saved, new Int32Rect(140, 60, 100, 80)));
+                for (int i = 0; i < region.Length; i += 4)
+                    Assert.Equal(Color.Black.ToArgb(), BitConverter.ToInt32(region, i));
+            }, writeClipboard: data => copy = (BitmapSource)data.GetData(DataFormats.Bitmap));
+        }
+
+        [Theory]
+        [InlineData(40, 20)]
+        [InlineData(40, 200)]
+        [InlineData(320, 20)]
+        [InlineData(320, 200)]
+        public void SelectedFrameHandleOverRedactionKeepsTheOppositeCornerFixed(int x, int y)
+        {
+            WithEditor((window, editor) =>
+            {
+                SelectTool(window, "FrameTool");
+                Draw(editor, x, y, 180, 90);
+                SelectTool(window, "RedactTool");
+                Draw(editor, 140, 60, 240, 140);
+                var items = editor.Annotations.Items;
+                var mask = items[1];
+                SelectTool(window, "SelectTool");
+                int middle = (y + 90) / 2;
+                Draw(editor, x, middle, x, middle);
+                Draw(editor, 180, 90, 195, 104);
+                Assert.Same(mask, items[1]);
+                Assert.Equal(Rectangle.FromLTRB(Math.Min(x, 195), Math.Min(y, 104),
+                    Math.Max(x, 195), Math.Max(y, 104)), items[0].Bounds);
+                Assert.Equal(Color.Black.ToArgb(), At(Preview(window), 141, 61).ToArgb());
+            });
+        }
+
+        [Theory]
+        [InlineData(3.0)]
+        [InlineData(4.25)]
+        public void SelectedArrowHandleUsesItsVisibleSizeAndLeavesNearbyRedactionSelectable(double offset)
+        {
+            WithEditor((window, editor) =>
+            {
+                SelectTool(window, "ArrowTool");
+                Draw(editor, 40, 90, 139, 90);
+                SelectTool(window, "RedactTool");
+                Draw(editor, 140, 60, 240, 140);
+                var items = editor.Annotations.Items;
+                var mask = items[1];
+                SelectTool(window, "SelectTool");
+                Draw(editor, 80, 90, 80, 90);
+                var content = (FrameworkElement)window.Content;
+                var canvas = (Canvas)window.FindName("AnnotationCanvas");
+                foreach (var size in new[] { new Size(1100, 650), new Size(720, 480) })
+                {
+                    content.Measure(size);
+                    content.Arrange(new Rect(size));
+                    content.UpdateLayout();
+                    double scale = canvas.TransformToAncestor(content).TransformBounds(new Rect(0, 0, 1, 1)).Width;
+                    // The handle extends beyond the arrow tip and onto the black rectangle.
+                    double x = 139 + offset / scale;
+                    double y = items[0].End.Y;
+                    Assert.True(x > 140);
+                    Draw(editor, x, y, x, y + 10);
+                    Assert.Same(mask, items[1]);
+                    Assert.Equal(new Point(139, y + 10), items[0].End);
+                }
+
+                var arrow = items[0];
+                // Just beyond the visible handle, a direct hit on black still moves the mask.
+                double outside = 139 + 5.5 / canvas.TransformToAncestor(content).TransformBounds(new Rect(0, 0, 1, 1)).Width;
+                Draw(editor, outside, 110, outside + 50, 110);
+                Assert.Same(arrow, items[0]);
+                Assert.Equal(new Rectangle(190, 60, 100, 80), items[1].Bounds);
+            });
+        }
+
+        [Fact]
+        public void SelectedArrowHandleLeavesTheMiddleOfAShortArrowMovable()
+        {
+            WithEditor((window, editor) =>
+            {
+                SelectTool(window, "ArrowTool");
+                Draw(editor, 100, 90, 104, 90);
+                SelectTool(window, "SelectTool");
+                Draw(editor, 102, 90, 102, 90);
+                Draw(editor, 102, 90, 122, 110);
+                var arrow = Assert.Single(editor.Annotations.Items);
+                Assert.Equal(new Point(120, 110), arrow.Start);
+                Assert.Equal(new Point(124, 110), arrow.End);
+            });
+        }
     }
 }

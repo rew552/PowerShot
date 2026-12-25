@@ -21,6 +21,7 @@ namespace PowerShot.Controllers
         {
             Fill = Brushes.White, Stroke = Brushes.MidnightBlue, IsHitTestVisible = false
         };
+        private double _handleExtent;
         private FrameworkElement _draft;
         private Annotation _selection;
         private double _unit = 1;
@@ -42,6 +43,28 @@ namespace PowerShot.Controllers
             Select(_selection);
         }
 
+        // Only the painted handle (including its rim) takes precedence over other ink.
+        // The larger grab margin must not steal direct hits on a nearby redaction.
+        public AnnotationPart HitHandle(Point point)
+        {
+            if (_selection == null || _selection.Tool == AnnotationTool.Number) return AnnotationPart.None;
+            if (_selection.Tool == AnnotationTool.Arrow)
+            {
+                if ((point - _selection.Start).Length <= _handleExtent) return AnnotationPart.Start;
+                if ((point - _selection.End).Length <= _handleExtent) return AnnotationPart.End;
+                return AnnotationPart.None;
+            }
+
+            var r = _selection.Bounds;
+            bool left = Math.Abs(point.X - r.Left) <= _handleExtent;
+            if (!left && Math.Abs(point.X - r.Right) > _handleExtent) return AnnotationPart.None;
+            if (Math.Abs(point.Y - r.Top) <= _handleExtent)
+                return left ? AnnotationPart.TopLeft : AnnotationPart.TopRight;
+            if (Math.Abs(point.Y - r.Bottom) <= _handleExtent)
+                return left ? AnnotationPart.BottomLeft : AnnotationPart.BottomRight;
+            return AnnotationPart.None;
+        }
+
         public void Select(Annotation item)
         {
             _selection = item;
@@ -57,15 +80,20 @@ namespace PowerShot.Controllers
                 _canvas.Children.Add(_handles);
             }
             _outline.StrokeThickness = 1.5 * _unit;
-            _handles.StrokeThickness = _unit;
             var handles = new GeometryGroup { FillRule = FillRule.Nonzero };
             var r = item.Bounds;
             var rect = new Rect(r.X, r.Y, r.Width, r.Height);
+            // Keep the middle of a short arrow or tiny box available for moving.
+            double span = item.Tool == AnnotationTool.Arrow
+                ? (item.End - item.Start).Length : Math.Min(rect.Width, rect.Height);
+            double half = Math.Min(4 * _unit, span / 3);
+            _handles.StrokeThickness = Math.Min(_unit, half / 2);
+            _handleExtent = half + _handles.StrokeThickness / 2;
             if (item.Tool == AnnotationTool.Arrow)
             {
                 _outline.Data = new LineGeometry(item.Start, item.End);
-                handles.Children.Add(new EllipseGeometry(item.Start, 4 * _unit, 4 * _unit));
-                handles.Children.Add(new EllipseGeometry(item.End, 4 * _unit, 4 * _unit));
+                handles.Children.Add(new EllipseGeometry(item.Start, half, half));
+                handles.Children.Add(new EllipseGeometry(item.End, half, half));
             }
             else if (item.Tool == AnnotationTool.Number)
             {
@@ -75,7 +103,6 @@ namespace PowerShot.Controllers
             else
             {
                 _outline.Data = new RectangleGeometry(rect);
-                double half = Math.Min(4 * _unit, Math.Min(rect.Width, rect.Height) / 3);
                 foreach (var corner in new[] { rect.TopLeft, rect.TopRight, rect.BottomLeft, rect.BottomRight })
                     handles.Children.Add(new RectangleGeometry(new Rect(corner.X - half, corner.Y - half, 2 * half, 2 * half)));
             }

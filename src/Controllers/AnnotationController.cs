@@ -128,6 +128,13 @@ namespace PowerShot.Controllers
 
         private AnnotationPart HitTest(Point p, out int index)
         {
+            var handle = _preview.HitHandle(p);
+            if (handle != AnnotationPart.None)
+            {
+                index = _selection;
+                return handle;
+            }
+
             index = -1;
             var fallback = AnnotationPart.None;
             // Test in reverse paint order. An actual mark beats a nearby grab margin,
@@ -180,7 +187,9 @@ namespace PowerShot.Controllers
             }
             if (_tool == AnnotationTool.Select)
             {
-                _part = HitTest(start, out _selection);
+                int index;
+                _part = HitTest(start, out index);
+                _selection = index;
                 SetCursor(_part);
                 _preview.Select(_selection < 0 ? null : Items[_selection]);
                 if (_selection < 0) return;
