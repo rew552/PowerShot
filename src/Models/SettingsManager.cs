@@ -25,7 +25,7 @@ namespace PowerShot.Models
         internal static string Describe(Exception cause)
         {
             if (cause is UnauthorizedAccessException)
-                return "ファイルとフォルダへのアクセス権を確認してください。";
+                return "ファイルの読み取り専用設定と、フォルダへのアクセス権を確認してください。";
             if (cause is FileNotFoundException || cause is DirectoryNotFoundException)
                 return "ファイルが見つかりません。元の場所に戻してから再試行してください。";
             int code = cause.HResult & 0xffff;
@@ -39,6 +39,10 @@ namespace PowerShot.Models
 
     public static class SettingsManager
     {
+        // Also marks the interval between moving the old file and publishing the new one.
+        // Keep the name shorter than settings.json for Windows PowerShell 5.1.
+        private const string RecoveryFileName = "~ps-rcv.tmp";
+
         public static AppSettings Load(string path)
         {
             return Load(path, MissingSettings.Create);
@@ -59,7 +63,10 @@ namespace PowerShot.Models
                     catch (FileNotFoundException)
                     {
                         // File.Exists also returns false on access errors. Only a missing file is a first run.
-                        if (onMissing == MissingSettings.ReportError) throw;
+                        if (File.Exists(Path.Combine(Path.GetDirectoryName(path), RecoveryFileName)))
+                            throw new IOException("設定の復旧が完了していません。しばらく待って再試行してください。");
+                        // The recovery may have finished after the failed open.
+                        if (onMissing == MissingSettings.ReportError || File.Exists(path)) throw;
                         var defaults = AppSettings.Default();
                         if (onMissing == MissingSettings.Create)
                         {
@@ -198,12 +205,44 @@ namespace PowerShot.Models
             return Write(path, settings, false, invalidContents);
         }
 
-        private static bool Matches(Stream current, byte[] expected)
+        private static void VerifyContents(Stream current, byte[] expected)
         {
-            if (current.Length != expected.Length) return false;
+            const string changed = "設定ファイルが変更されました。再読み込みしてください。";
+            if (current.Length != expected.Length) throw new IOException(changed);
             foreach (byte b in expected)
-                if (current.ReadByte() != b) return false;
-            return true;
+                if (current.ReadByte() != b) throw new IOException(changed);
+        }
+
+        // Both moves are in the same directory and neither may overwrite an existing file.
+        internal static void CommitRecovery(string path, string temporary, string backup, byte[] invalidContents)
+        {
+            try { File.Move(path, backup); }
+            catch (IOException ex)
+            {
+                if (File.Exists(backup) || Directory.Exists(backup))
+                    throw new IOException("同名の退避先が作成されました。再度「退避して保存」を押すと別名で保存します。", ex);
+                throw;
+            }
+            try
+            {
+                // The name may have been replaced after the initial check. Verify the file actually moved.
+                using (var moved = File.Open(backup, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+                {
+                    VerifyContents(moved, invalidContents);
+                    File.Move(temporary, path);
+                }
+            }
+            catch (Exception writeError)
+            {
+                // If another writer has already published settings, leave both files intact.
+                try { File.Move(backup, path); }
+                catch (Exception restoreError)
+                {
+                    throw new IOException("設定を元の場所に戻せませんでした。退避先を確認して再読み込みしてください。\n" +
+                        backup, new AggregateException(writeError, restoreError));
+                }
+                throw;
+            }
         }
 
         private static string Write(string path, AppSettings settings, bool createNew, byte[] invalidContents)
@@ -212,7 +251,9 @@ namespace PowerShot.Models
             try
             {
                 string directory = Path.GetDirectoryName(path);
-                string candidate = Path.Combine(directory, Path.GetRandomFileName());
+                string candidate = Path.Combine(directory, invalidContents == null ? Path.GetRandomFileName() : RecoveryFileName);
+                if (invalidContents != null && File.Exists(candidate))
+                    throw new IOException("復旧用の一時ファイルが残っています。復旧が完了しているか確認してください。\n" + candidate);
                 using (var fs = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     temporary = candidate;
@@ -227,13 +268,10 @@ namespace PowerShot.Models
                     while (File.Exists(backup) || Directory.Exists(backup))
                         backup = Path.Combine(directory, Path.ChangeExtension(Path.GetRandomFileName(), ".bak"));
 
-                    // Deny in-place edits during the check, but allow File.Replace to move the original to the backup.
-                    using (var current = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
-                    {
-                        if (!Matches(current, invalidContents))
-                            throw new IOException("設定ファイルが変更されました。再読み込みしてください。");
-                        File.Replace(temporary, path, backup);
-                    }
+                    // A rename alone could replace a read-only file. Check write access without modifying it.
+                    using (var current = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete))
+                        VerifyContents(current, invalidContents);
+                    CommitRecovery(path, temporary, backup, invalidContents);
                 }
                 else if (createNew || !File.Exists(path)) File.Move(temporary, path);
                 else File.Replace(temporary, path, null);
