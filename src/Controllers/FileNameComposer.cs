@@ -26,7 +26,7 @@ namespace PowerShot.Controllers
         private readonly ComboBox _formatBox;
         private readonly TextBlock _previewLabel;
         private readonly TextBlock _conflictMessage;
-        private readonly DateTime _capturedAt;
+        private DateTime _capturedAt;
         private readonly Func<string> _currentDirectory;
 
         private string _sourcePath;
@@ -46,10 +46,12 @@ namespace PowerShot.Controllers
             _conflictMessage = (TextBlock)window.FindName("NameConflictMessage");
             _capturedAt = capturedAt;
             _currentDirectory = currentDirectoryProvider;
+            BindEvents();
         }
 
-        public void Initialize(SessionState session, string sourcePath = null)
+        public void Initialize(SessionState session, string sourcePath = null, DateTime? openedAt = null)
         {
+            if (openedAt.HasValue) _capturedAt = openedAt.Value;
             _sourcePath = sourcePath;
             _nameEdited = false;
             _suppress = true;
@@ -75,7 +77,6 @@ namespace PowerShot.Controllers
 
             _suppress = false;
 
-            BindEvents();
             Refresh();
         }
 
@@ -126,6 +127,12 @@ namespace PowerShot.Controllers
             if (take > 0 && char.IsHighSurrogate(stem[take - 1])) take--;
             if (take <= 0) return limit < 2 ? "編" : "編集";
             return stem.Substring(0, take) + suffix;
+        }
+
+        internal void AfterSave()
+        {
+            // Keep the chosen prefix and propose the next available number for another copy.
+            Refresh();
         }
 
         public void RefreshIfAutomatic()

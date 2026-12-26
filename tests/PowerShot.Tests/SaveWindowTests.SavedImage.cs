@@ -58,7 +58,7 @@ namespace PowerShot.Tests
                     editor = new MainWindowController(w, image, _root.FullName, _settings, _session,
                         at, _ => writes++, file);
                 });
-                using var tray = new TrayIcon(watcher, () => null, _ => { }, () => { }, folder =>
+                using var tray = new TrayIcon(watcher, () => { }, () => { }, folder =>
                 {
                     initial = folder;
                     picks++;

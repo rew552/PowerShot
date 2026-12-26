@@ -32,6 +32,7 @@ namespace PowerShot.Controllers
             _canvas = canvas;
             view.SizeChanged += (s, e) => UpdateScale(view);
             canvas.Loaded += (s, e) => UpdateScale(view);
+            canvas.SizeChanged += (s, e) => UpdateScale(view);
         }
 
         private void UpdateScale(Viewbox view)

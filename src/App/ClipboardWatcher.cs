@@ -143,43 +143,13 @@ namespace PowerShot.App
                 string path = chooseImage(folder);
                 if (string.IsNullOrEmpty(path)) return;
                 SavedImageSource source;
-                Bitmap bitmap = ReadSavedImage(Path.GetFullPath(path), folder, out source);
+                Bitmap bitmap = SavedImageSource.Load(Path.GetFullPath(path), folder, out source);
                 ShowMainWindow(bitmap, DateTime.Now, source);
             }
             finally
             {
                 _choosingImage = false;
                 if (!_isWindowOpen) _lastClipboardSequence = _readSequence();
-            }
-        }
-
-        private static Bitmap ReadSavedImage(string path, string folder, out SavedImageSource source)
-        {
-            string extension = Path.GetExtension(path).ToLowerInvariant();
-            if (extension != ".png" && extension != ".jpg" && extension != ".jpeg")
-                throw new NotSupportedException("PNG または JPEG の画像を選んでください。");
-
-            // Decode only the requested format and copy its pixels into an editable 32-bit bitmap.
-            // Indexed PNGs cannot be drawn on directly. Never keep the input stream in the editor.
-            using (var stream = File.OpenRead(path))
-            {
-                source = new SavedImageSource(stream, folder);
-                try
-                {
-                    const BitmapCreateOptions options = BitmapCreateOptions.PreservePixelFormat;
-                    BitmapDecoder decoder;
-                    if (extension == ".png")
-                        decoder = new PngBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
-                    else
-                        decoder = new JpegBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
-                    return BitmapInterop.ToBitmap(decoder.Frames[0]);
-                }
-                catch (Exception ex)
-                {
-                    if (!(ex is FileFormatException || ex is NotSupportedException ||
-                        ex is System.Runtime.InteropServices.COMException)) throw;
-                    throw new InvalidDataException("PNG・JPEG の形式と拡張子が合っているか、ファイルが破損していないか確認してください。", ex);
-                }
             }
         }
 
@@ -235,7 +205,9 @@ namespace PowerShot.App
 
             // Check the formats and read the image from the same clipboard data object.
             IDataObject data = getData();
-            if (data == null || !data.GetDataPresent(DataFormats.Bitmap)) return null;
+            // A copy from the viewer (including a standalone viewer) must not open a second editor.
+            if (data == null || !data.GetDataPresent(DataFormats.Bitmap) ||
+                data.GetDataPresent(ViewerController.ClipboardFormat, false)) return null;
             string[] formats = data.GetFormats();
             if (formats != null && Array.Exists(formats,
                 fmt => fmt.IndexOf("XML Spreadsheet", StringComparison.OrdinalIgnoreCase) >= 0))

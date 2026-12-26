@@ -3,6 +3,7 @@ using System.IO;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Xunit;
+using PowerShot.App;
 using PowerShot.Controllers;
 using PowerShot.Models;
 
@@ -22,14 +23,6 @@ namespace PowerShot.Tests
         {
             if (Directory.Exists(_testDir))
                 Directory.Delete(_testDir, true);
-        }
-
-        private string CreateViewerSource()
-        {
-            string src = Path.Combine(_testDir, "src");
-            var views = Directory.CreateDirectory(Path.Combine(src, "Views"));
-            File.WriteAllText(Path.Combine(views.FullName, "viewer_template.html"), "\"[[FOLDER_DATA]]\"");
-            return src;
         }
 
         [Theory]
@@ -64,34 +57,32 @@ namespace PowerShot.Tests
         }
 
         [Fact]
-        public void LockedViewerPageRetainsItsContentsAndHiddenAttributeAndCanBeRetried()
+        public void StandaloneViewerResolvesTheRequestedFolderWithoutStartingOrSavingSettings()
         {
-            string src = CreateViewerSource();
-            string page = ViewerController.BuildPage(src, "Images");
-            var previous = File.ReadAllBytes(page);
-            File.WriteAllText(Path.Combine(_testDir, "Images", "new.png"), "");
-
-            using (File.Open(page, FileMode.Open, FileAccess.Read, FileShare.Read))
-                Assert.ThrowsAny<IOException>(() => ViewerController.BuildPage(src, "Images"));
-
-            Assert.Equal(previous, File.ReadAllBytes(page));
-            Assert.True(File.GetAttributes(page).HasFlag(FileAttributes.Hidden));
-            Assert.Equal(page, Assert.Single(Directory.GetFiles(src)));
-            Assert.Equal(page, ViewerController.BuildPage(src, "Images"));
-            Assert.Contains("new.png", File.ReadAllText(page));
-            Assert.True(File.GetAttributes(page).HasFlag(FileAttributes.Hidden));
+            string src = Directory.CreateDirectory(Path.Combine(_testDir, "src")).FullName;
+            string path = Path.Combine(src, "settings.json");
+            var settings = Program.LoadViewerSettings(src, false);
+            Assert.Equal(@".\Screenshots", settings.SaveFolder);
+            Assert.False(File.Exists(path));
+            File.WriteAllText(path, "{");
+            Assert.Throws<SettingsLoadException>(() => Program.LoadViewerSettings(src, false));
+            File.Delete(path);
+            Assert.Throws<SettingsLoadException>(() => Program.LoadViewerSettings(src, true));
+            Assert.Null(SettingsManager.Save(path, AppSettings.Default().WithSaveOptions("MyProject", 96)));
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Throws<SettingsLoadException>(() => Program.LoadViewerSettings(src, true));
+            settings = Program.LoadViewerSettings(src, true);
+            Assert.Equal(Path.Combine(_testDir, "MyProject"), SettingsManager.ResolveSaveFolder(src, settings.SaveFolder));
+            Assert.Equal(96, settings.JpegQuality);
+            Assert.False(Directory.Exists(Path.Combine(_testDir, "Screenshots")));
         }
 
         [Fact]
-        public void UnreadableRootKeepsTheLastViewerPageAndCanBeRetried()
+        public void UnreadableRootReportsFailureButAnUnreadableChildDoesNotHideItsSiblings()
         {
-            string src = CreateViewerSource();
             var images = Directory.CreateDirectory(Path.Combine(_testDir, "Images"));
             var folder = new DirectoryInfo(Path.Combine(images.FullName, "Unavailable"));
             File.WriteAllText(Path.Combine(images.FullName, "before.png"), "");
-            string page = ViewerController.BuildPage(src, "Images");
-            byte[] previous = File.ReadAllBytes(page);
-
             // Deny listing only in this fixture. A failed scan must not look like an empty folder.
             var restricted = new DirectoryInfo(_testDir).GetAccessControl(AccessControlSections.Access);
             restricted.SetAccessRuleProtection(true, true);
@@ -101,158 +92,43 @@ namespace PowerShot.Tests
             try
             {
                 Assert.Throws<UnauthorizedAccessException>(() => folder.GetFiles());
-                var failure = Record.Exception(() => ViewerController.BuildPage(src, folder.FullName));
-                Assert.Equal(previous, File.ReadAllBytes(page));
-                Assert.IsType<UnauthorizedAccessException>(failure);
-
-                // The same failure below the root must still allow the other images to be viewed.
-                Assert.Contains("before.png", File.ReadAllText(ViewerController.BuildPage(src, images.FullName)));
+                Assert.Throws<UnauthorizedAccessException>(() => ViewerFiles.Scan(folder.FullName, true, default));
+                Assert.Contains(ViewerFiles.Scan(images.FullName, true, default), row => row.Name == "before.png");
             }
             finally { folder.Delete(); }
 
             folder.Create();
             File.WriteAllText(Path.Combine(folder.FullName, "after.png"), "");
-            Assert.Contains("after.png", File.ReadAllText(ViewerController.BuildPage(src, folder.FullName)));
+            Assert.Equal("after.png", Assert.Single(ViewerFiles.Scan(folder.FullName, true, default)).Name);
         }
 
         [Fact]
-        public void IncompleteTemplateLeavesTheLastViewerPageIntact()
+        public void SearchKeepsPathsLiteralAndSortsAcrossTheChosenTreeOnly()
         {
-            string src = Path.Combine(_testDir, "src");
-            var views = Directory.CreateDirectory(Path.Combine(src, "Views"));
-            File.WriteAllText(Path.Combine(views.FullName, "viewer_template.html"), "<html>");
-            var page = Path.Combine(src, ".powershot_viewer.html");
-            File.WriteAllText(page, "previous");
-            Assert.Throws<InvalidDataException>(() => ViewerController.BuildPage(src, "Images"));
-            Assert.Equal("previous", File.ReadAllText(page));
-            Assert.Equal(page, Assert.Single(Directory.GetFiles(src)));
-        }
+            const string file = "Shot #1 %20.PNG";
+            string FileIn(string name)
+            {
+                var sub = Directory.CreateDirectory(Path.Combine(_testDir, name, "共通"));
+                string path = Path.Combine(sub.FullName, file);
+                File.WriteAllText(path, "");
+                return path;
+            }
+            string a = FileIn("A"), b = FileIn("B");
+            File.SetLastWriteTimeUtc(a, DateTime.UtcNow.AddDays(-1));
+            foreach (string name in new[] { "here.jpg", "2.jpeg", "3.GIF", "4.bmp", "skip.txt", "skip.exe" })
+                File.WriteAllText(Path.Combine(_testDir, name), "example");
 
-        [Theory]
-        [InlineData("確認%20 #2.png")]
-        [InlineData("手順 #1.png")]
-        [InlineData("100%2F.png")]
-        public void ImageAndFolderUrlsRoundTripWithHashAndLiteralPercentEscapes(string name)
-        {
-            var dir = Directory.CreateDirectory(Path.Combine(_testDir, "出力 #1"));
-            var path = Path.Combine(dir.FullName, name);
-            File.WriteAllText(path, "");
-
-            var node = ViewerController.ScanDirectory(dir);
-            Assert.Equal(dir.FullName, new Uri(node.Path).LocalPath);
-            Assert.Equal(path, new Uri(Assert.Single(node.Files).Path).LocalPath);
-        }
-
-        [Fact]
-        public void BuildPageUsesTheSelectedFolderAndRefreshesTheExistingViewer()
-        {
-            string src = Path.Combine(_testDir, "src");
-            string views = Directory.CreateDirectory(Path.Combine(src, "Views")).FullName;
-            File.WriteAllText(Path.Combine(views, "viewer_template.html"), "const data = \"[[FOLDER_DATA]]\";");
-            var initial = Directory.CreateDirectory(Path.Combine(_testDir, "Screenshots"));
-            File.WriteAllText(Path.Combine(initial.FullName, "first.png"), "");
-            var next = Directory.CreateDirectory(Path.Combine(_testDir, "別の保存先 #1"));
-            File.WriteAllText(Path.Combine(next.FullName, "second.jpg"), "");
-
-            var path = ViewerController.BuildPage(src, @".\Screenshots");
-            Assert.Equal(Path.Combine(src, ".powershot_viewer.html"), path);
-            Assert.Contains("first.png", File.ReadAllText(path));
-            Assert.DoesNotContain("[[FOLDER_DATA]]", File.ReadAllText(path));
-
-            Assert.Equal(path, ViewerController.BuildPage(src, next.FullName));
-            var page = File.ReadAllText(path);
-            Assert.Contains("second.jpg", page);
-            Assert.DoesNotContain("first.png", page);
-            Assert.True(File.GetAttributes(path).HasFlag(FileAttributes.Hidden));
-        }
-
-        [Fact]
-        public void StandaloneViewerLeavesThePreviousPageAloneUntilSettingsCanBeRead()
-        {
-            string src = CreateViewerSource();
-            string path = Path.Combine(src, "settings.json");
-            string page = Path.Combine(src, ".powershot_viewer.html");
-            File.WriteAllText(page, "previous page");
-            File.WriteAllText(path, "{");
-            Assert.Throws<SettingsLoadException>(() => ViewerController.BuildStandalonePage(_testDir));
-
-            Assert.Null(SettingsManager.Save(path, AppSettings.Default().WithSaveOptions("MyProject", 96)));
-            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
-                Assert.Throws<SettingsLoadException>(() => ViewerController.BuildStandalonePage(_testDir));
-            Assert.Equal("previous page", File.ReadAllText(page));
-            Assert.False(Directory.Exists(Path.Combine(_testDir, "Screenshots")));
-
-            var requested = Directory.CreateDirectory(Path.Combine(_testDir, "MyProject"));
-            File.WriteAllText(Path.Combine(requested.FullName, "first.jpg"), "");
-            Assert.Equal(page, ViewerController.BuildStandalonePage(_testDir, true));
-            Assert.Contains("first.jpg", File.ReadAllText(page));
-            Assert.False(Directory.Exists(Path.Combine(_testDir, "Screenshots")));
-        }
-
-        [Fact]
-        public void StandaloneViewerOnFirstRunDoesNotCreateSettings()
-        {
-            string src = CreateViewerSource();
-            var page = ViewerController.BuildStandalonePage(_testDir);
-            Assert.Contains("Screenshots", File.ReadAllText(page));
-            Assert.False(File.Exists(Path.Combine(src, "settings.json")));
-        }
-
-        [Fact]
-        public void MissingTemplateDoesNotOpenAnOutOfDatePage()
-        {
-            string src = Directory.CreateDirectory(Path.Combine(_testDir, "src")).FullName;
-            var previous = Path.Combine(src, ".powershot_viewer.html");
-            File.WriteAllText(previous, "old");
-            Assert.Throws<FileNotFoundException>(() => ViewerController.BuildPage(src, "Screenshots"));
-            Assert.Equal("old", File.ReadAllText(previous));
-        }
-
-        [Fact]
-        public void ScanDirectory_FiltersImageFiles()
-        {
-            File.WriteAllText(Path.Combine(_testDir, "test.png"), "");
-            File.WriteAllText(Path.Combine(_testDir, "test.jpg"), "");
-            File.WriteAllText(Path.Combine(_testDir, "test.txt"), "");
-            File.WriteAllText(Path.Combine(_testDir, "test.exe"), "");
-
-            var result = ViewerController.ScanDirectory(new DirectoryInfo(_testDir));
-
-            Assert.Equal(2, result.Files.Count);
-            Assert.Contains(result.Files, f => f.Name == "test.png");
-            Assert.Contains(result.Files, f => f.Name == "test.jpg");
-            Assert.DoesNotContain(result.Files, f => f.Name == "test.txt");
-        }
-
-        [Fact]
-        public void ScanDirectory_RecursiveScanning()
-        {
-            string subDir = Path.Combine(_testDir, "Sub");
-            Directory.CreateDirectory(subDir);
-            File.WriteAllText(Path.Combine(subDir, "sub.png"), "");
-            File.WriteAllText(Path.Combine(_testDir, "root.png"), "");
-
-            var result = ViewerController.ScanDirectory(new DirectoryInfo(_testDir));
-
-            Assert.Single(result.Files); // root.png
-            Assert.Single(result.Children); // Sub folder
-            Assert.Single(result.Children[0].Files); // sub.png
-            Assert.Equal("Sub", result.Children[0].Name);
-        }
-
-        [Fact]
-        public void ScanDirectory_FileMetadataSetCorrectly()
-        {
-            string filePath = Path.Combine(_testDir, "test.png");
-            File.WriteAllText(filePath, "some data");
-
-            var result = ViewerController.ScanDirectory(new DirectoryInfo(_testDir));
-            var file = result.Files[0];
-
-            Assert.Equal("test.png", file.Name);
-            Assert.True(file.Size > 0);
-            Assert.NotEmpty(file.Date);
-            Assert.StartsWith("file:///", file.Path);
+            var local = ViewerFiles.Scan(_testDir, false, default);
+            Assert.Equal(4, local.Count(row => !row.IsDirectory));
+            Assert.DoesNotContain(local, row => row.Name.StartsWith("skip"));
+            var all = ViewerFiles.Scan(_testDir, true, default);
+            var matches = ViewerFiles.Filter(all, "sHoT #1 %20", 2).Where(row => !row.IsDirectory).ToList();
+            Assert.Equal(new[] { b, a }, matches.Select(item => item.FullPath));
+            Assert.Equal(new[] { @"B\共通\" + file, @"A\共通\" + file }, matches.Select(item => item.DisplayName));
+            Assert.Equal(a, ViewerFiles.Filter(all, "shot", 3).First(row => !row.IsDirectory).FullPath);
+            var onlyA = ViewerFiles.Scan(Path.Combine(_testDir, "A"), true, default);
+            Assert.Equal(a, Assert.Single(onlyA.Where(row => !row.IsDirectory)).FullPath);
+            Assert.Throws<OperationCanceledException>(() => ViewerFiles.Scan(_testDir, true, new CancellationToken(true)));
         }
     }
 }

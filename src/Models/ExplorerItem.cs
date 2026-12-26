@@ -18,6 +18,8 @@ namespace PowerShot.Models
         }
         public string Name { get; set; }
         public string FullPath { get; set; }
+        internal string RelativePath { get; set; }
+        public string DisplayName { get { return RelativePath ?? Name; } }
         public bool IsDirectory { get; set; }
         public DateTime LastModified { get; set; }
         private DateTime CreatedUtc { get; set; }
@@ -48,6 +50,12 @@ namespace PowerShot.Models
         internal void CaptureIdentity()
         {
             _identity = NativeMethods.ReadFileIdentity(FullPath);
+        }
+
+        // The list can recapture a row's identity. Keep the preview tied to the original selection.
+        internal ExplorerItem Snapshot()
+        {
+            return (ExplorerItem)MemberwiseClone();
         }
 
         public bool Matches(ExplorerItem other)

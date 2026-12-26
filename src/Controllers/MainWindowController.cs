@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,10 +15,11 @@ namespace PowerShot.Controllers
     public class MainWindowController
     {
         private readonly Window _window;
-        private readonly Bitmap _capturedBitmap;
+        private Bitmap _capturedBitmap;
+        private readonly ViewerController _viewer;
         private readonly string _scriptDir;
         private readonly string _settingsPath;
-        private readonly AppSettings _settings;
+        private AppSettings _settings;
         private readonly SessionState _session;
         private readonly SavedImageSource _source;
 
@@ -53,15 +55,17 @@ namespace PowerShot.Controllers
         }
 
         internal MainWindowController(Window window, Bitmap capturedBitmap, string scriptDir, AppSettings settings,
-            SessionState session, DateTime? capturedAt, Action<IDataObject> writeClipboard, SavedImageSource source)
+            SessionState session, DateTime? capturedAt, Action<IDataObject> writeClipboard, SavedImageSource source,
+            ViewerController viewer = null)
         {
+            _viewer = viewer;
             _window = window;
             _capturedBitmap = capturedBitmap;
             _scriptDir = scriptDir;
             _settingsPath = Path.Combine(scriptDir, "settings.json");
             _source = source;
             // File edits have their own crop, overlay and naming state. Only the save options carry over.
-            _settings = source == null ? settings :
+            _settings = source == null && viewer == null ? settings :
                 AppSettings.Default().WithSaveOptions(settings.SaveFolder, settings.JpegQuality);
             _session = source == null ? session : new SessionState
             {
@@ -108,10 +112,14 @@ namespace PowerShot.Controllers
                 _titleBarGrid.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Left) _window.DragMove(); };
             if (_closeToolButton != null)
                 _closeToolButton.Click += (s, e) => _window.Close();
-            if (_settingsToolButton != null && _source == null)
+            if (_settingsToolButton != null && _source == null && _viewer == null)
                 _settingsToolButton.Click += SettingsToolButton_Click;
 
-            _window.Closed += (s, e) => _copyFeedback.Stop();
+            _window.Closed += (s, e) =>
+            {
+                _copyFeedback.Stop();
+                if (_previewRedrawTimer != null) _previewRedrawTimer.Stop();
+            };
 
             _saveButton.Click += SaveButton_Click;
             _copyButton.IsEnabled = _capturedBitmap != null;
@@ -142,7 +150,7 @@ namespace PowerShot.Controllers
             _cropController.Initialize();
             Annotations = new AnnotationController(_window,
                 _capturedBitmap == null ? System.Drawing.Size.Empty : _capturedBitmap.Size,
-                changed => { if (changed) ClearCopyFeedback(); RedrawPreview(); });
+                changed => { if (changed) EditChanged(); RedrawPreview(); });
 
             CheckBox cropEnableBox = (CheckBox)_window.FindName("CropEnableCheckBox");
             Button resetCropButton = (Button)_window.FindName("ResetCropButton");
@@ -172,14 +180,76 @@ namespace PowerShot.Controllers
             _overlayController.Initialize();
 
             Destination = new SaveDestinationController(_window, _scriptDir, _settings.SaveFolder,
-                _session, _source, capturedAt);
+                _session, _source, capturedAt, _viewer);
+            if (_viewer != null) return;
             if (_capturedBitmap != null) RedrawPreview();
 
             // Initial focus on prefix entry
             ((TextBox)_window.FindName("PrefixTextBox")).Focus();
         }
 
+        // Viewer images have their own settings and history. Keep the window, directory and
+        // event subscriptions alive across selections; only the image data changes.
+        private Annotation[] _savedAnnotations;
+        private Rectangle _savedCrop;
+        private AppSettings _savedOverlay;
+
+        internal void SetViewerImage(Bitmap bitmap, SavedImageSource source)
+        {
+            if (_previewRedrawTimer != null) _previewRedrawTimer.Stop();
+            ClearCopyFeedback();
+            Annotations.ResetImage(bitmap == null ? System.Drawing.Size.Empty : bitmap.Size);
+            _settings = AppSettings.Default().WithSaveOptions(_settings.SaveFolder, _settings.JpegQuality);
+            _cropController.ResetImage(bitmap, _settings);
+            _cropController.SetActive(false);
+            ((CheckBox)_window.FindName("CropEnableCheckBox")).IsChecked = false;
+            _overlayController.ResetImage(_settings);
+
+            _capturedBitmap = bitmap;
+            _plainPreviewShown = false;
+            _previewImage.Source = null;
+            bool editable = bitmap != null;
+            _copyButton.IsEnabled = _saveButton.IsEnabled = editable;
+            ((FrameworkElement)_window.FindName("SaveFields")).IsEnabled = editable;
+            var tabs = (TabControl)_window.FindName("EditorTabs");
+            tabs.SelectedIndex = 0;
+            for (int i = 1; i < tabs.Items.Count; i++) ((TabItem)tabs.Items[i]).IsEnabled = editable;
+            Destination.SetViewerSource(source);
+            MarkSaved();
+            if (editable) RedrawPreview();
+        }
+
+        private Rectangle CurrentCrop { get { return _settings.CropEnabled ? _cropController.Selection : Rectangle.Empty; } }
+
+        private void MarkSaved()
+        {
+            _savedAnnotations = Annotations.Items.ToArray();
+            _savedCrop = CurrentCrop;
+            _savedOverlay = _settings.WithSaveOptions(_settings.SaveFolder, _settings.JpegQuality);
+        }
+
+        internal bool HasUnsavedEdits
+        {
+            get
+            {
+                if (_viewer == null || _capturedBitmap == null) return false;
+                _overlayController.SyncSettings();
+                return !_savedAnnotations.SequenceEqual(Annotations.Items) || CurrentCrop != _savedCrop ||
+                    _settings.OverlayEnabled != _savedOverlay.OverlayEnabled || (_settings.OverlayEnabled &&
+                    (_settings.OverlayText != _savedOverlay.OverlayText ||
+                     _settings.OverlayTextPosition != _savedOverlay.OverlayTextPosition ||
+                     _settings.EmbedSysInfo != _savedOverlay.EmbedSysInfo ||
+                     _settings.SysInfoPosition != _savedOverlay.SysInfoPosition));
+            }
+        }
+
         // --- Image output ---
+
+        private void EditChanged()
+        {
+            ClearCopyFeedback();
+            if (_viewer != null) _viewer.EditsChanged();
+        }
 
         // A successful copy describes the old pixels once the user edits the image again.
         private void ClearCopyFeedback()
@@ -205,6 +275,7 @@ namespace PowerShot.Controllers
                     var data = new DataObject();
                     data.SetData("PNG", png, false);
                     data.SetImage(BitmapInterop.ToSource(image));
+                    if (_viewer != null) data.SetData(ViewerController.ClipboardFormat, "1");
                     _writeClipboard(data);
                 }
                 _copyButton.Content = "コピーしました";
@@ -221,6 +292,7 @@ namespace PowerShot.Controllers
         {
             if (_capturedBitmap == null)
             {
+                if (_viewer != null) return;
                 MessageBox.Show("保存する画像がありません。", "PowerShot",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
@@ -249,7 +321,7 @@ namespace PowerShot.Controllers
             {
                 using (Bitmap finalBmp = RenderEditedImage())
                 {
-                    error = FileManager.SaveImage(finalBmp, Destination.CurrentDirectory, fileName, format,
+                    error = FileManager.SaveImage(finalBmp, Destination.OutputDirectory, fileName, format,
                         _settings.JpegQuality, out nameConflict);
                 }
             }
@@ -271,6 +343,12 @@ namespace PowerShot.Controllers
                 return;
             }
 
+            if (_viewer != null)
+            {
+                MarkSaved();
+                _viewer.ImageSaved(fileName);
+                return;
+            }
             Saved = true;
             _window.Close();
         }
@@ -332,9 +410,9 @@ namespace PowerShot.Controllers
 
         private void OnCropEnabledToggled(bool enabled)
         {
-            ClearCopyFeedback();
             if (enabled) Annotations.Deactivate();
             _settings.CropEnabled = enabled;
+            EditChanged();
             _cropController.SetActive(enabled);
             SaveSettingsAndRedraw();
         }
@@ -371,7 +449,7 @@ namespace PowerShot.Controllers
         // Apply edits in memory immediately, but batch disk writes and bitmap rendering.
         private void SchedulePreview()
         {
-            ClearCopyFeedback();
+            EditChanged();
             if (_previewRedrawTimer == null)
             {
                 _previewRedrawTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -401,6 +479,11 @@ namespace PowerShot.Controllers
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (_viewer != null && _viewer.HandleKey(e))
+            {
+                e.Handled = true;
+                return;
+            }
             if (Annotations.TryHistoryShortcut(e.Key, Keyboard.Modifiers, e.OriginalSource, e.IsRepeat))
             {
                 e.Handled = true;
@@ -435,6 +518,7 @@ namespace PowerShot.Controllers
 
         private void Window_Closing(object sender, CancelEventArgs e)
         {
+            if (_viewer != null) return; // The viewer can still cancel the close; keep pending edits live.
             if (_previewRedrawTimer != null && _previewRedrawTimer.IsEnabled)
             {
                 _previewRedrawTimer.Stop();
@@ -451,7 +535,7 @@ namespace PowerShot.Controllers
 
         private void SaveSettings()
         {
-            if (_source == null) ShowSettingsWarning(SettingsManager.Save(_settingsPath, _settings));
+            if (_source == null && _viewer == null) ShowSettingsWarning(SettingsManager.Save(_settingsPath, _settings));
         }
 
         private void ShowSettingsWarning(string error)

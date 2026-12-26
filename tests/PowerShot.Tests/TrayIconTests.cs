@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Windows.Forms;
-using System.Windows.Threading;
 using PowerShot.App;
 using PowerShot.Models;
 using Xunit;
@@ -18,21 +17,6 @@ namespace PowerShot.Tests
             method.Invoke(icon, new object[] { new MouseEventArgs(button, 2, 0, 0, 0) });
         }
 
-        private static void WaitFor(Func<bool> complete)
-        {
-            var frame = new DispatcherFrame();
-            var end = DateTime.UtcNow.AddSeconds(5);
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
-            timer.Tick += (_, _) =>
-            {
-                if (complete() || DateTime.UtcNow > end) frame.Continue = false;
-            };
-            timer.Start();
-            try { Dispatcher.PushFrame(frame); }
-            finally { timer.Stop(); }
-            Assert.True(complete());
-        }
-
         [Fact]
         public void MenuTracksMonitoringAndInvokesExitWithoutStartingAViewer()
         {
@@ -40,7 +24,7 @@ namespace PowerShot.Tests
             {
                 using var watcher = Watcher();
                 int exits = 0, opens = 0;
-                using var tray = new TrayIcon(watcher, () => "view.html", _ => opens++, () => exits++);
+                using var tray = new TrayIcon(watcher, () => opens++, () => exits++);
                 var icon = tray.Notification;
                 Assert.False(icon.Visible); // Leave the real notification area alone in unit tests.
                 var menu = icon.ContextMenuStrip;
@@ -72,7 +56,7 @@ namespace PowerShot.Tests
             WpfTest.Run(() =>
             {
                 using var watcher = Watcher();
-                using var tray = new TrayIcon(watcher, () => "view.html", _ => { }, () => { });
+                using var tray = new TrayIcon(watcher, () => { }, () => { });
                 var menu = tray.Notification.ContextMenuStrip;
                 var open = Assert.IsType<ToolStripMenuItem>(menu.Items["OpenImage"]);
                 Assert.Contains("画像を開いて編集", open.Text);
@@ -101,47 +85,25 @@ namespace PowerShot.Tests
         }
 
         [Fact]
-        public void ViewerRunsOffTheUiThreadAndCanBeOpenedAgainWhilePaused()
+        public void ViewerMenuAndLeftDoubleClickUseTheUiThreadEvenWhilePaused()
         {
             WpfTest.Run(() =>
             {
                 using var watcher = Watcher();
                 var ui = Environment.CurrentManagedThreadId;
-                int scans = 0, scanThread = 0, launchThread = 0;
-                var pages = new List<string>();
-                using var release = new ManualResetEventSlim();
-                using var tray = new TrayIcon(watcher, () =>
-                {
-                    scanThread = Environment.CurrentManagedThreadId;
-                    release.Wait(TimeSpan.FromSeconds(5));
-                    return $"page-{Interlocked.Increment(ref scans)}";
-                }, path =>
-                {
-                    launchThread = Environment.CurrentManagedThreadId;
-                    pages.Add(path);
-                }, () => { });
-
-                var icon = tray.Notification;
-                var menu = icon.ContextMenuStrip;
+                var opened = new List<int>();
+                using var tray = new TrayIcon(watcher, () => opened.Add(Environment.CurrentManagedThreadId), () => { });
+                var menu = tray.Notification.ContextMenuStrip;
                 var viewer = menu.Items["OpenViewer"];
                 Assert.Contains("ビューア", viewer.Text);
-                DoubleClick(icon, MouseButtons.Right);
-                Assert.True(viewer.Enabled);
+                DoubleClick(tray.Notification, MouseButtons.Right);
+                Assert.Empty(opened);
                 viewer.PerformClick();
-                Assert.False(viewer.Enabled);
-                DoubleClick(icon, MouseButtons.Left);
                 menu.Items["ToggleMonitoring"].PerformClick();
+                DoubleClick(tray.Notification, MouseButtons.Left);
+                Assert.Equal(new[] { ui, ui }, opened);
                 Assert.True(watcher.IsPaused);
-                release.Set();
-                WaitFor(() => viewer.Enabled);
-                Assert.Equal(new[] { "page-1" }, pages);
-                Assert.NotEqual(ui, scanThread);
-                Assert.Equal(ui, launchThread);
-
-                DoubleClick(icon, MouseButtons.Left);
-                WaitFor(() => viewer.Enabled);
-                Assert.Equal(new[] { "page-1", "page-2" }, pages);
-                Assert.True(watcher.IsPaused);
+                Assert.False(watcher.IsEditing);
             });
         }
     }

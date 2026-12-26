@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Drawing;
+using System.Windows.Media.Imaging;
 using PowerShot.Utils;
 
 namespace PowerShot.Models
@@ -26,6 +28,36 @@ namespace PowerShot.Models
                 var identity = NativeMethods.ReadFileIdentity(folder);
                 if (identity.HasValue) _ids.Add(identity.Value.Id);
                 folder = Path.GetDirectoryName(folder);
+            }
+        }
+
+        internal static Bitmap Load(string path, string folder, out SavedImageSource source)
+        {
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            if (extension != ".png" && extension != ".jpg" && extension != ".jpeg")
+                throw new NotSupportedException("PNG または JPEG の画像を選んでください。");
+
+            // Decode only the requested format and copy its pixels into an editable 32-bit bitmap.
+            // Indexed PNGs cannot be drawn on directly. Never keep the input stream in the editor.
+            using (var stream = File.OpenRead(path))
+            {
+                source = new SavedImageSource(stream, folder);
+                try
+                {
+                    const BitmapCreateOptions options = BitmapCreateOptions.PreservePixelFormat;
+                    BitmapDecoder decoder;
+                    if (extension == ".png")
+                        decoder = new PngBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
+                    else
+                        decoder = new JpegBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
+                    return BitmapInterop.ToBitmap(decoder.Frames[0]);
+                }
+                catch (Exception ex)
+                {
+                    if (!(ex is FileFormatException || ex is NotSupportedException ||
+                        ex is System.Runtime.InteropServices.COMException)) throw;
+                    throw new InvalidDataException("PNG・JPEG の形式と拡張子が合っているか、ファイルが破損していないか確認してください。", ex);
+                }
             }
         }
 

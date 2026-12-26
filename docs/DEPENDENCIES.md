@@ -19,18 +19,20 @@ graph TD
         Tray --> Watcher
         Tray --> FileDialog[OpenFileDialog]
         Watcher --> SettingsMgr
-        Watcher --> Decoder[PNG / JPEG BitmapDecoder]
+        Source --> Decoder[PNG / JPEG BitmapDecoder]
         Program --> Viewer[ViewerController.cs]
         Watcher --> MainCtrl[MainWindowController.cs]
     end
 
     subgraph ViewerLaunch
         ViewerBat[powershot-viewer.bat] --> ViewerPS[Viewer.ps1]
-        ViewerPS --> Inputs
-        ViewerPS --> Viewer
+        ViewerPS --> PS1
         Viewer --> SettingsMgr
-        Viewer --> Template[viewer_template.html]
-        Viewer --> ViewerModels[ViewerModels.cs]
+        Viewer --> MainCtrl
+        Viewer --> Files[ViewerFiles.cs]
+        Viewer --> Viewport[ViewerViewport.cs]
+        Viewer --> Source
+        Viewer --> PrevLaunch
     end
 
     subgraph Controllers
@@ -45,7 +47,7 @@ graph TD
         SettingsCtrl --> SettingsMgr
         MainCtrl --> SettingsMgr
         Dest --> PrevLaunch[PreviewLauncher.cs]
-        PrevLaunch --> Viewer
+        PrevLaunch --> Files
     end
 
     subgraph Utils
@@ -60,7 +62,6 @@ graph TD
         Recycle --> Shell[Windows IFileOperation]
         FM --> FNL[FileNamingLogic.cs]
         FM --> Staged[StagedFile.cs]
-        Viewer --> Staged
         SettingsMgr --> Staged
         NameCtrl --> FNL
         NameCtrl --> Sequence[SequenceManager.cs]
@@ -87,6 +88,7 @@ graph TD
         Dest --> Source
         Source --> ExplItem
         Source --> Native
+        Source --> BitmapIO
         AnnotationCtrl --> Annotation[Annotation.cs]
         AnnotationCtrl --> History[AnnotationHistory.cs]
         AnnotationPreview --> Annotation
@@ -109,27 +111,27 @@ graph TD
 | :--- | :--- | :--- |
 | `powershot.bat` | 実行用バッチファイル | `PowerShot.ps1` |
 | `PowerShot.ps1` | 本体の DLL の再利用、コンパイル、実行開始 | `CompilerOptions.ps1`, `Program.cs` |
-| `CompilerOptions.ps1` | 本体と単独ビューアのコンパイル対象と参照先を定義 | 本体は `bin` と `obj` を除く `src/` の C# ファイル。単独ビューアは下記の5ファイル |
+| `CompilerOptions.ps1` | 本体と単独ビューアのコンパイル対象と参照先を定義 | 両方とも `bin` と `obj` を除く `src/` の C# ファイルを使用 |
 
 ### 2.2 コア・ロジック
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
 | `Program.cs` | 保存先の確認、常駐と終了の制御、ビューア起動処理の受け渡し | `TrayIcon`, `ViewerController`, `ClipboardWatcher`, `SettingsManager`, `SettingsWindowController`, `XamlLoader`, `SessionState`, `NativeMethods` |
-| `TrayIcon.cs` | 監視状態の表示、再編集用の画像選択、ビューアの非同期起動 | `ClipboardWatcher`, `NativeMethods`, `System.Windows.Forms`, `System.Drawing` |
-| `ClipboardWatcher.cs` | クリップボード監視、モニター撮影、画像の読み込みと解放、一時停止と再開 | `MainWindowController`, `NativeMethods`, `XamlLoader`, `SettingsManager`, `BitmapInterop`, `BitmapDecoder`, `SavedImageSource`, `AppSettings`, `SessionState`, `System.Drawing`, `System.Windows.Forms` |
+| `TrayIcon.cs` | 監視状態の表示、再編集用の画像選択、ビューアを開く操作 | `ClipboardWatcher`, `NativeMethods`, `System.Windows.Forms`, `System.Drawing` |
+| `ClipboardWatcher.cs` | クリップボード監視、モニター撮影、画像の読み込みと解放、一時停止と再開 | `MainWindowController`, `NativeMethods`, `XamlLoader`, `SettingsManager`, `BitmapInterop`, `ViewerController`, `SavedImageSource`, `AppSettings`, `SessionState`, `System.Drawing`, `System.Windows.Forms` |
 
 ### 2.3 UI コントローラー
 | ファイル | 役割 | 依存先 |
 | :--- | :--- | :--- |
-| `MainWindowController.cs` | 編集画面の制御、再編集用の設定、編集結果のコピーと保存 | `CropController`, `AnnotationController`, `OverlayController`, `SaveDestinationController`, `SettingsWindowController`, `SettingsManager`, `FileManager`, `BitmapInterop`, `XamlLoader`, `OverlayRenderer`, `AnnotationRenderer`, `SavedImageSource`, `SessionState`, WPF |
-| `SaveDestinationController.cs` | 保存先の移動・監視、一覧の更新、名前の引き継ぎ、元画像の保護、ファイル操作 | `FileNameComposer`, `SettingsManager`, `SessionState`, `FileSystemWatcher`, `FileManager`, `PreviewLauncher`, `RecycleBin`, `ExplorerItem`, `SavedImageSource` |
+| `MainWindowController.cs` | 編集画面の制御、再編集用の設定、編集結果のコピーと保存 | `CropController`, `AnnotationController`, `OverlayController`, `ViewerController`, `SaveDestinationController`, `SettingsWindowController`, `SettingsManager`, `FileManager`, `BitmapInterop`, `XamlLoader`, `OverlayRenderer`, `AnnotationRenderer`, `SavedImageSource`, `SessionState`, WPF |
+| `SaveDestinationController.cs` | 保存先の移動・監視、一覧の更新、名前の引き継ぎ、元画像の保護、ファイル操作 | `FileNameComposer`, `ViewerController`, `SettingsManager`, `SessionState`, `FileSystemWatcher`, `FileManager`, `PreviewLauncher`, `RecycleBin`, `ExplorerItem`, `SavedImageSource` |
 | `AnnotationController.cs` | 作図、選択、ドラッグ、取り消しとやり直しの操作 | `Annotation`, `AnnotationHistory`, `AnnotationPreview`, WPF |
 | `AnnotationPreview.cs` | 選択中のハンドルとドラッグ中の図形の表示 | `Annotation`, `AnnotationRenderer`, WPF |
 | `CropController.cs` | プレビュー画像上のトリミング範囲選択ロジック | - |
 | `OverlayController.cs` | テキスト・システム情報の重畳設定管理 | `ComboBoxHelper` |
 | `FileNameComposer.cs` | 保存名の生成、連番の更新、手入力した名前と再編集中の元画像パスの保護 | `SequenceManager`, `FileNamingLogic`, `FileManager` |
 | `SettingsWindowController.cs` | 保存先の検証、設定の反映、起動時の再読み込みと復旧 | `AppSettings`, `SettingsManager` |
-| `PreviewLauncher.cs` | 既存ファイルのプレビュー表示 | `XamlLoader`, `ViewerController`, `BitmapImage` |
+| `PreviewLauncher.cs` | 既存ファイルのプレビュー表示 | `XamlLoader`, `ViewerFiles`, `BitmapImage` |
 
 ### 2.4 ユーティリティ & モデル
 | ファイル | 役割 | 依存先 |
@@ -151,11 +153,14 @@ graph TD
 | `AppSettings.cs` | `settings.json` のデータ構造定義 | `System.Runtime.Serialization` |
 | `SessionState.cs` | 前回の保存先、接頭辞、連番の桁数または日時指定、保存形式の保持 | - |
 | `ExplorerItem.cs` | 一覧の表示情報と選択時からの変更の照合 | `FileSystemInfo`, `IconHelper`, `NativeMethods` |
-| `SavedImageSource.cs` | 元画像のパスとファイル ID を保持し、改名後の元画像や親フォルダを識別 | `FileStream`, `NativeMethods`, `ExplorerItem` |
+| `SavedImageSource.cs` | PNG・JPEG の読み込み、元画像のパスとファイル ID の保持、改名後の元画像や親フォルダの識別 | `FileStream`, `NativeMethods`, `ExplorerItem`, `BitmapDecoder`, `BitmapInterop` |
 
-## 3. HTML Viewer（トレイと単独起動で共用）
-| ファイル | 役割 | 依存先 |
-| :--- | :--- | :--- |
-| `powershot-viewer.bat` | ビューワー起動バッチ | `Viewer.ps1` |
-| `Viewer.ps1` | 単独ビューアの起動、設定の再読み込みとエラー表示 | `CompilerOptions.ps1 -Viewer` で `ViewerController.cs`, `ViewerModels.cs`, `AppSettings.cs`, `SettingsManager.cs`, `StagedFile.cs` を読み込む。エラー表示に `System.Windows.Forms` を使用 |
-| `ViewerController.cs` | 保存先を走査し、画像一覧を HTML に書き出して既定のブラウザで開く | `viewer_template.html`, `ViewerModels.cs`, `AppSettings`, `SettingsManager`, `StagedFile` |
+## 3. WPF ビューア（トレイと単独起動で共用）
+
+| ファイル | 役割 | 主な依存先 |
+|---|---|---|
+| `powershot-viewer.bat` | ビューアだけを起動 | `Viewer.ps1` |
+| `Viewer.ps1` | 共通の起動スクリプトにビューア起動を指定 | `PowerShot.ps1`, `Program.RunViewer` |
+| `ViewerController.cs` | 撮影画面の再利用、画像の切り替え、未保存の編集の確認、別名保存後の一覧更新 | `MainWindowController`, `ViewerFiles`, `ViewerViewport`, `SavedImageSource`, `PreviewLauncher`, `SettingsManager`, `XamlLoader` |
+| `ViewerFiles.cs` | フォルダの走査、ファイル名検索、並べ替え | `ExplorerItem`, `System.IO`, `System.Linq` |
+| `ViewerViewport.cs` | 表示倍率とプレビュー位置の調整 | WPF の `Viewbox`、`Canvas` |

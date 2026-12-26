@@ -29,8 +29,9 @@ namespace PowerShot.Controllers
         private readonly Canvas _canvas;
         private readonly WpfShapeRect _selectionRect;
         private readonly TextBox _xBox, _yBox, _wBox, _hBox;
-        private readonly Rectangle _image;
-        private readonly AppSettings _settings;
+        private Rectangle _image;
+        private readonly RectangleGeometry _imageBounds = new RectangleGeometry();
+        private AppSettings _settings;
         private readonly Action _onChanged;
         private readonly RectangleGeometry _cutout = new RectangleGeometry();
         private readonly WpfShapeRect[] _handles = new WpfShapeRect[8];
@@ -62,10 +63,6 @@ namespace PowerShot.Controllers
 
         public void Initialize()
         {
-            if (_image.IsEmpty) return;
-
-            _canvas.Width = _image.Width;
-            _canvas.Height = _image.Height;
             _canvas.MouseLeftButtonDown += OnMouseDown;
             _canvas.MouseMove += OnMouseMove;
             _canvas.MouseLeftButtonUp += OnMouseUp;
@@ -79,6 +76,22 @@ namespace PowerShot.Controllers
             }
 
             CreateGuides();
+            LoadBounds();
+        }
+
+        internal void ResetImage(Bitmap bitmap, AppSettings settings)
+        {
+            CancelDrag();
+            _image = bitmap == null ? Rectangle.Empty : new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+            _settings = settings;
+            LoadBounds();
+        }
+
+        private void LoadBounds()
+        {
+            _canvas.Width = _image.Width;
+            _canvas.Height = _image.Height;
+            _imageBounds.Rect = new Rect(0, 0, _image.Width, _image.Height);
             int x = _settings.CropX, y = _settings.CropY;
             int w = _settings.CropWidth, h = _settings.CropHeight;
             bool overlaps = w > 0 && h > 0 && x < _image.Width && y < _image.Height
@@ -138,7 +151,7 @@ namespace PowerShot.Controllers
 
         private void OnTextChanged(object sender, TextChangedEventArgs e)
         {
-            if (_suppressTextChange) return;
+            if (_suppressTextChange || _image.IsEmpty) return;
 
             int x, y, w, h;
             if (!int.TryParse(_xBox.Text, out x) || !int.TryParse(_yBox.Text, out y) ||
@@ -156,7 +169,7 @@ namespace PowerShot.Controllers
         {
             // Darken only the discarded pixels. All guides live on the preview canvas.
             var shade = new GeometryGroup { FillRule = FillRule.EvenOdd };
-            shade.Children.Add(new RectangleGeometry(new Rect(0, 0, _image.Width, _image.Height)));
+            shade.Children.Add(_imageBounds);
             shade.Children.Add(_cutout);
             _canvas.Children.Insert(0, new System.Windows.Shapes.Path
             {
@@ -181,6 +194,7 @@ namespace PowerShot.Controllers
             {
                 view.SizeChanged += (s, e) => UpdateScale(view);
                 _canvas.Loaded += (s, e) => UpdateScale(view);
+                _canvas.SizeChanged += (s, e) => UpdateScale(view);
                 UpdateScale(view);
             }
         }

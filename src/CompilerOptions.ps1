@@ -1,17 +1,5 @@
 ﻿# Shared Add-Type inputs for the launchers and the build checks.
-param([switch]$Viewer)
-
 $ErrorActionPreference = 'Stop'
-if ($Viewer) {
-    # The standalone viewer does not load WPF or the capture code.
-    $files = 'Controllers\ViewerController.cs', 'Models\ViewerModels.cs',
-             'Models\AppSettings.cs', 'Models\SettingsManager.cs', 'Utils\StagedFile.cs'
-    $options = @{ LiteralPath = @($files | ForEach-Object { Join-Path $PSScriptRoot $_ }) }
-    if ($PSVersionTable.PSEdition -eq 'Desktop') {
-        $options.ReferencedAssemblies = 'System.Core', 'System.Xml', 'System.Runtime.Serialization'
-    }
-    return $options
-}
 
 $assemblies = 'PresentationFramework', 'PresentationCore', 'WindowsBase', 'System.Xaml',
               'System.Drawing', 'System.Windows.Forms'

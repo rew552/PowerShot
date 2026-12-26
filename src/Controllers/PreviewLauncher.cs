@@ -26,7 +26,7 @@ namespace PowerShot.Controllers
 
         public static void Show(string scriptDir, Window owner, string filePath)
         {
-            if (!ViewerController.SupportsPreview(filePath)) return;
+            if (!ViewerFiles.SupportsPreview(filePath)) return;
 
             try
             {
