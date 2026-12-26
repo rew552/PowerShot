@@ -630,5 +630,97 @@ namespace PowerShot.Tests
                 Assert.True(trash.IsEnabled);
             });
         }
+
+        [Theory]
+        [InlineData("other", 1)]   // Only a different image matches.
+        [InlineData("absent", 0)]  // No matches, even after saving.
+        [InlineData("_編集_", 1)]  // Only the newly saved copy matches.
+        public void ViewerSaveKeepsTheEditorWhenSearchHidesTheSource(string query, int matches)
+        {
+            string path = Output("source.png");
+            byte[] original = CreateImageFile(path, ImageFormat.Png);
+            CreateImageFile(Output("other.png"), ImageFormat.Png);
+            Color copied = Color.Transparent;
+            WithViewer((viewer, window, list) =>
+            {
+                WaitFor(() => viewer.CurrentPath == Output("other.png"));
+                list.SelectedIndex = 1;
+                WaitFor(() => viewer.CurrentPath == path);
+                SelectTool(window, "RedactTool");
+                Draw(viewer.Editor, 4, 4, 40, 40);
+                var search = (TextBox)window.FindName("ViewerSearch");
+                var count = (TextBlock)window.FindName("ViewerCount");
+                search.Text = query;
+                Assert.Null(list.SelectedItem);
+                Assert.True(viewer.Editor.HasUnsavedEdits);
+
+                Save(window);
+                WaitFor(() => count.Text == matches + " 枚");
+                Assert.Equal(path, viewer.CurrentPath);
+                Assert.Null(list.SelectedItem);
+                Assert.Equal(query, search.Text);
+                Assert.False(viewer.Editor.HasUnsavedEdits);
+                Assert.Equal(original, File.ReadAllBytes(path));
+                Assert.True(File.Exists(Output("source_編集_001.png")));
+                Assert.Equal("source_編集_002.png", viewer.Editor.Destination.Names.GetFileName());
+
+                // A later watcher event must not select another match, either.
+                CreateImageFile(Output(query + "-new.png"), ImageFormat.Png);
+                WaitFor(() => list.Items.Count == matches + 1);
+                Assert.Null(list.SelectedItem);
+                Assert.Equal(path, viewer.CurrentPath);
+                search.Clear();
+                Assert.Equal(path, ((ExplorerItem)list.SelectedItem).FullPath);
+                Assert.False(((Button)window.FindName("DeleteButton")).IsEnabled);
+                Copy(window);
+                Assert.Equal(Color.Black.ToArgb(), copied.ToArgb());
+                viewer.Editor.Annotations.Undo();
+                Assert.Equal(Color.CornflowerBlue.ToArgb(), At(Preview(window), 20, 20).ToArgb());
+                Assert.True(viewer.Editor.HasUnsavedEdits);
+                viewer.Editor.Annotations.Redo();
+                Assert.False(viewer.Editor.HasUnsavedEdits);
+                Assert.Equal(Color.Black.ToArgb(), At(Preview(window), 20, 20).ToArgb());
+            }, write: data => copied = At((System.Windows.Media.Imaging.BitmapSource)data.GetData(DataFormats.Bitmap), 20, 20));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ViewerClearingSearchNeverTransfersAnEditToAReplacement(bool refreshBeforeClearing)
+        {
+            string path = Output("a.png");
+            CreateImageFile(path, ImageFormat.Png);
+            CreateImageFile(Output("b.png"), ImageFormat.Png);
+            WithViewer((viewer, window, list) =>
+            {
+                WaitFor(() => viewer.CurrentPath == path);
+                SelectTool(window, "RedactTool");
+                Draw(viewer.Editor, 4, 4, 40, 40);
+                var search = (TextBox)window.FindName("ViewerSearch");
+                var count = (TextBlock)window.FindName("ViewerCount");
+                search.Text = "b.png";
+                Save(window);
+                WaitFor(() => count.Text == "1 枚");
+
+                string replacement = Path.Combine(_root.FullName, "another.png");
+                File.Copy(path, replacement);
+                File.Replace(replacement, path, null);
+                if (refreshBeforeClearing)
+                {
+                    RefreshList(window);
+                    WaitFor(() => count.Text == "1 枚");
+                }
+                search.Clear();
+                Assert.Null(list.SelectedItem);
+                Assert.False(((Button)window.FindName("DeleteButton")).IsEnabled);
+                Assert.Single(viewer.Editor.Annotations.Items);
+                Assert.Equal(Color.Black.ToArgb(), At(Preview(window), 20, 20).ToArgb());
+
+                // Only an explicit selection may open the new file at the old path.
+                list.SelectedItem = list.Items.Cast<ExplorerItem>().Single(row => row.FullPath == path);
+                WaitFor(() => viewer.CurrentPath == path && !viewer.Editor.Annotations.Items.Any());
+                Assert.Equal(Color.CornflowerBlue.ToArgb(), At(Preview(window), 20, 20).ToArgb());
+            });
+        }
     }
 }

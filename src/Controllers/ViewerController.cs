@@ -212,7 +212,8 @@ namespace PowerShot.Controllers
                     _entries.Clear();
                     Editor.Destination.SetItems(_entries);
                     _count.Text = "読込エラー";
-                    if (!Editor.HasUnsavedEdits) ClearImage("一覧を読み込めません。F5 で再試行してください。\n" + ex.Message);
+                    if (!_editing && !Editor.HasUnsavedEdits)
+                        ClearImage("一覧を読み込めません。F5 で再試行してください。\n" + ex.Message);
                 }
                 finally
                 {
@@ -229,7 +230,7 @@ namespace PowerShot.Controllers
             bool retry = _active == null && _list.SelectedItem is ExplorerItem;
             var items = ViewerFiles.Filter(_entries, _search.Text, _sort.SelectedIndex);
             _count.Text = items.Count(row => !row.IsDirectory) + " 枚";
-            Editor.Destination.SetItems(items);
+            Editor.Destination.SetItems(items, _active);
             var selected = _list.SelectedItem as ExplorerItem;
             if (selected != null && !selected.IsDirectory)
             {
@@ -237,14 +238,19 @@ namespace PowerShot.Controllers
                 if (_active == null) SelectImage(selected);
                 return;
             }
-            var original = _active == null ? null : items.FirstOrDefault(row => row.FullPath == _active.FullPath);
-            if (original != null && !original.FileId.HasValue) original.CaptureIdentity();
-            if (original != null && IsActive(original))
+            // Saving a copy clears the dirty flag. Keep the editor and its history until
+            // the user selects another image, even if a search or a replacement hides this one.
+            if (_editing || Editor.HasUnsavedEdits) return;
+            if (selected != null && _active != null)
             {
-                if (selected == null) _list.SelectedItem = original;
-                return;
+                // A folder can be selected while a different row supplies the preview.
+                var original = items.FirstOrDefault(row => row.FullPath == _active.FullPath);
+                if (original != null)
+                {
+                    original.CaptureIdentity();
+                    if (IsActive(original)) return;
+                }
             }
-            if (Editor.HasUnsavedEdits) return;
             // A watcher refresh must not give a replacement (or a different first row)
             // the previous selection and its recycle action. Require a new selection.
             if (hadImages && !retry && items.Any(row => !row.IsDirectory))

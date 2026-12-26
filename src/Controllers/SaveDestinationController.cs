@@ -255,10 +255,13 @@ namespace PowerShot.Controllers
             }
         }
 
-        internal void SetItems(List<ExplorerItem> items)
+        internal void SetItems(List<ExplorerItem> items, ExplorerItem preview = null)
         {
             var selected = _explorerListView.SelectedItems.Cast<ExplorerItem>()
                 .ToDictionary(item => item.FullPath);
+            // Search can temporarily hide the preview row. Restore only the same file,
+            // using the normal identity check without triggering a new image load.
+            if (preview != null && selected.Count == 0) selected.Add(preview.FullPath, preview);
             _restoringSelection = true;
             try
             {
