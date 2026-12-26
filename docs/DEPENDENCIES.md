@@ -1,6 +1,6 @@
 # Project Dependencies & Architecture
 
-PowerShot v4.0 は Windows PowerShell で C# をコンパイルし、WPF で編集画面を、Windows Forms でタスクトレイのアイコンとメニューを表示します。
+PowerShot v4.1 は Windows PowerShell で C# をコンパイルし、WPF で編集画面を、Windows Forms でタスクトレイのアイコンとメニューを表示します。
 
 ## 1. 全体構成図
 
