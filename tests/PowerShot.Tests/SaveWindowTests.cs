@@ -1,6 +1,8 @@
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
@@ -491,6 +493,120 @@ namespace PowerShot.Tests
 
             Assert.Equal(2, disposed);
             Assert.Null(destination.Watcher);
+        }
+
+        [Fact]
+        public void SaveRequiresExplicitRefreshAfterDestinationReplacement()
+        {
+            WithEditor((window, editor) =>
+            {
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "手入力";
+                ((TextBox)window.FindName("SequenceTextBox")).Text = "042";
+                Directory.Move(_settings.SaveFolder, Path.Combine(_root.FullName, "変更後"));
+                Directory.CreateDirectory(_settings.SaveFolder);
+                editor.Destination.RefreshExplorer(); // Automatic list updates cannot approve the new folder.
+                Save(window);
+                Assert.False(editor.Saved);
+                Assert.Empty(Directory.GetFiles(_settings.SaveFolder));
+                var warning = (TextBlock)window.FindName("NameConflictMessage");
+                Assert.Equal(Visibility.Visible, warning.Visibility);
+                Assert.Contains("F5", warning.Text);
+
+                RefreshList(window);
+                Assert.Equal(Visibility.Collapsed, warning.Visibility);
+                Assert.Equal("手入力_042.png", editor.Destination.Names.GetFileName());
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.True(File.Exists(Output("手入力_042.png")));
+            });
+        }
+
+        [Fact]
+        public void RecycleRefreshCannotApproveAReplacementWhileConfirming()
+        {
+            File.WriteAllText(Output("選択.txt"), "original");
+            string moved = Path.Combine(_root.FullName, "移動後");
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                list.SelectedIndex = 0;
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "作業";
+                var error = Assert.Throws<IOException>(() => editor.Destination.RecycleSelected(message =>
+                {
+                    Assert.Contains("選択.txt", message);
+                    Directory.Move(_settings.SaveFolder, moved);
+                    Directory.CreateDirectory(_settings.SaveFolder);
+                    return true;
+                }, _ => Assert.Fail("The old selection must not reach the recycle bin.")));
+                Assert.Contains("選択時と同じ項目", error.Message);
+                Assert.Empty(list.Items);
+                Assert.Equal("original", File.ReadAllText(Path.Combine(moved, "選択.txt")));
+
+                Save(window);
+                Assert.False(editor.Saved);
+                Assert.Empty(Directory.GetFiles(_settings.SaveFolder));
+                Assert.Contains("F5", ((TextBlock)window.FindName("NameConflictMessage")).Text);
+                RefreshList(window);
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.True(File.Exists(Output("作業_001.png")));
+            });
+        }
+
+        [Fact]
+        public void RecycleKeepsTheSelectionOnCancelAndRefreshesAfterAMove()
+        {
+            File.WriteAllText(Output("選択.txt"), "original");
+            string moved = Path.Combine(_root.FullName, "移動済み.txt");
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                list.SelectedIndex = 0;
+                var selected = Assert.IsType<ExplorerItem>(list.SelectedItem);
+                editor.Destination.RecycleSelected(_ => false, _ => Assert.Fail("Cancelled the move."));
+                Assert.Same(selected, list.SelectedItem);
+
+                editor.Destination.RecycleSelected(_ => true, items =>
+                {
+                    Assert.Same(selected, Assert.Single(items));
+                    File.Move(selected.FullPath, moved);
+                });
+                Assert.Empty(list.Items);
+                Assert.Equal("original", File.ReadAllText(moved));
+                Save(window);
+                Assert.True(editor.Saved);
+            });
+        }
+
+        [Fact]
+        public void SavingDoesNotRequirePermissionToListTheFolder()
+        {
+            var folder = new DirectoryInfo(Path.Combine(_root.FullName, "提出先"));
+            var rules = _root.GetAccessControl(AccessControlSections.Access);
+            using var user = WindowsIdentity.GetCurrent();
+            rules.AddAccessRule(new FileSystemAccessRule(user.User, FileSystemRights.ListDirectory, AccessControlType.Deny));
+            folder.Create(rules);
+            _settings.SaveFolder = folder.FullName;
+            _session.LastPrefix = "資料";
+            string path = Output("資料_001.png");
+            try
+            {
+                Assert.Throws<UnauthorizedAccessException>(() => folder.GetFiles());
+                SettingsManager.PrepareSaveFolder(_root.FullName, folder.FullName);
+                WithEditor((window, editor) =>
+                {
+                    Assert.Equal(Visibility.Visible, ((TextBlock)window.FindName("ExplorerError")).Visibility);
+                    Save(window);
+                    Assert.True(editor.Saved);
+                    using var image = new Bitmap(path);
+                    Assert.Equal(new System.Drawing.Size(480, 240), image.Size);
+                });
+            }
+            finally
+            {
+                File.Delete(path);
+                folder.Delete();
+            }
         }
 
         [Fact]

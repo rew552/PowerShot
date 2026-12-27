@@ -110,10 +110,37 @@ namespace PowerShot.Utils
             return id;
         }
 
-        internal static FileIdentity? ReadFileIdentity(string path)
+        private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+
+        private static FileBasicInfo? ReadBasicInfo(SafeFileHandle handle)
         {
             const int fileBasicInfo = 0;
-            const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+            FileBasicInfo info;
+            if (handle.IsInvalid || !GetFileInformationByHandleEx(handle, fileBasicInfo, out info,
+                (uint)Marshal.SizeOf(typeof(FileBasicInfo)))) return null;
+            return info;
+        }
+
+        internal static long? ReadCreationTime(SafeFileHandle handle)
+        {
+            var basic = ReadBasicInfo(handle);
+            if (!basic.HasValue || basic.Value.CreationTime <= 0) return null;
+            return basic.Value.CreationTime;
+        }
+
+        // Follow the actual save target. Permit renames during editing, but not while writing.
+        internal static SafeFileHandle OpenDirectory(string path, bool saving)
+        {
+            // Creating a file need not grant permission to list its siblings. A metadata-only
+            // handle would not prevent a rename even with FileShare.Delete excluded.
+            const uint FILE_ADD_FILE = 2;
+            var share = saving ? FileShare.ReadWrite : FileShare.ReadWrite | FileShare.Delete;
+            return CreateFile(path, saving ? FILE_ADD_FILE : 0, share, IntPtr.Zero,
+                FileMode.Open, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        }
+
+        internal static FileIdentity? ReadFileIdentity(string path)
+        {
             const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
             // Request metadata only. Open directories and links without following the last link.
             using (var handle = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
@@ -123,10 +150,9 @@ namespace PowerShot.Utils
                 if (!id.HasValue) return null;
 
                 // Copying over a file can keep its ID, creation time and last write time.
-                FileBasicInfo basic;
-                if (!GetFileInformationByHandleEx(handle, fileBasicInfo, out basic,
-                    (uint)Marshal.SizeOf(typeof(FileBasicInfo)))) return null;
-                return new FileIdentity { Id = id.Value, ChangeTime = basic.ChangeTime };
+                var basic = ReadBasicInfo(handle);
+                if (!basic.HasValue) return null;
+                return new FileIdentity { Id = id.Value, ChangeTime = basic.Value.ChangeTime };
             }
         }
     }

@@ -18,7 +18,7 @@ namespace PowerShot.App
 
         private HwndSource _hwndSource;
         private bool _listening;
-        private bool _hotkeyRegistered;
+        internal bool CaptureHotkeyRegistered { get; private set; }
         private readonly Func<uint> _readSequence;
         private readonly Action<Window, Bitmap, DateTime, SavedImageSource> _openWindow;
         private readonly AppSettings _settings;
@@ -89,11 +89,11 @@ namespace PowerShot.App
 
             // Hardcoded Shift+PrintScreen for active-monitor capture.
             // Failure here just means another app owns the combo — not fatal.
-            if (_hotkeyRegistered) return;
-            _hotkeyRegistered = NativeMethods.RegisterHotKey(
+            if (CaptureHotkeyRegistered) return;
+            CaptureHotkeyRegistered = NativeMethods.RegisterHotKey(
                 _hwndSource.Handle, MonitorCaptureHotkeyId,
                 NativeMethods.MOD_SHIFT, NativeMethods.VK_SNAPSHOT);
-            if (!_hotkeyRegistered)
+            if (!CaptureHotkeyRegistered)
             {
                 Console.WriteLine("  [Warn] Shift+PrintScreen の登録に失敗しました (他アプリと競合の可能性)。");
             }
@@ -102,8 +102,8 @@ namespace PowerShot.App
         private void StopListening()
         {
             if (_hwndSource == null) return;
-            if (_hotkeyRegistered && NativeMethods.UnregisterHotKey(_hwndSource.Handle, MonitorCaptureHotkeyId))
-                _hotkeyRegistered = false;
+            if (CaptureHotkeyRegistered && NativeMethods.UnregisterHotKey(_hwndSource.Handle, MonitorCaptureHotkeyId))
+                CaptureHotkeyRegistered = false;
             if (_listening && NativeMethods.RemoveClipboardFormatListener(_hwndSource.Handle))
                 _listening = false;
         }

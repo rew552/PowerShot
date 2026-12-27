@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -26,13 +25,13 @@ namespace PowerShot.Controllers
         private readonly ComboBox _sort;
         private readonly CheckBox _recursive;
         private readonly TextBlock _count, _message, _source;
-        private List<ExplorerItem> _entries = new List<ExplorerItem>();
         private CancellationTokenSource _scan;
         private ExplorerItem _active;
         private Bitmap _bitmap;
-        private bool _loading, _confirming, _closed, _editing, _refreshPending;
+        private bool _loading, _confirming, _closed, _editing, _refreshPending, _scanFailed;
 
         internal Window Window { get; private set; }
+        internal ViewerFiles Files { get; private set; }
         internal MainWindowController Editor { get; private set; }
         internal ViewerViewport Viewport { get; private set; }
         internal bool IncludeSubfolders { get { return _recursive.IsChecked == true; } }
@@ -42,6 +41,7 @@ namespace PowerShot.Controllers
             Action<IDataObject> writeClipboard = null)
         {
             _root = SettingsManager.ResolveSaveFolder(scriptDir, settings.SaveFolder);
+            Files = new ViewerFiles();
             Directory.CreateDirectory(_root);
             Window = XamlLoader.LoadWindow(scriptDir, "MainWindow");
             if (Window == null) throw new FileNotFoundException("MainWindow.xaml が見つかりません。");
@@ -115,7 +115,7 @@ namespace PowerShot.Controllers
                 ClearImage("画像を探しています…");
             }
             // Remove out-of-scope rows immediately, before the new asynchronous scan.
-            _entries.RemoveAll(row => row.RelativePath != null);
+            Files.Entries.RemoveAll(row => row.RelativePath != null);
             Filter();
             Editor.Destination.ReloadDirectory();
         }
@@ -175,8 +175,8 @@ namespace PowerShot.Controllers
         internal bool LeaveFolder()
         {
             if (!CanLeaveImage()) return false;
-            _entries.Clear();
-            Editor.Destination.SetItems(_entries);
+            Files = new ViewerFiles();
+            Editor.Destination.SetItems(Files.Entries);
             ClearImage("画像を探しています…");
             return true;
         }
@@ -192,16 +192,21 @@ namespace PowerShot.Controllers
             var request = _scan = new CancellationTokenSource();
             string folder = Editor.Destination.CurrentDirectory;
             bool recursive = IncludeSubfolders;
+            int sort = _sort.SelectedIndex;
             var token = request.Token;
             _count.Text = "検索中…";
+            _count.ToolTip = null;
             Window.Dispatcher.BeginInvoke(new Action(async () =>
             {
                 try
                 {
-                    var entries = await Task.Run(() => ViewerFiles.Scan(folder, recursive, token), token);
+                    var files = await Task.Run(() => ViewerFiles.Scan(folder, recursive, token, sort), token);
                     if (token.IsCancellationRequested) return;
                     if (_confirming) { _refreshPending = true; return; }
-                    _entries = entries;
+                    _scanFailed = false;
+                    Files = files;
+                    var destination = Editor.Destination;
+                    destination.Names.Sequences = files.SequencesFor(destination.OutputFolder.FullPath);
                     Filter(true);
                 }
                 catch (OperationCanceledException) { }
@@ -209,11 +214,15 @@ namespace PowerShot.Controllers
                 {
                     if (token.IsCancellationRequested) return;
                     if (_confirming) { _refreshPending = true; return; }
-                    _entries.Clear();
-                    Editor.Destination.SetItems(_entries);
+                    _scanFailed = true;
+                    Files = new ViewerFiles();
+                    Editor.Destination.Names.Sequences = null;
+                    Editor.Destination.SetItems(Files.Entries);
                     _count.Text = "読込エラー";
+                    string message = "一覧を読み込めません。F5 で再試行してください。\n" + ex.Message;
+                    _count.ToolTip = message;
                     if (!_editing && !Editor.HasUnsavedEdits)
-                        ClearImage("一覧を読み込めません。F5 で再試行してください。\n" + ex.Message);
+                        ClearImage(message);
                 }
                 finally
                 {
@@ -225,11 +234,11 @@ namespace PowerShot.Controllers
 
         private void Filter(bool fromScan = false)
         {
-            if (_closed || _confirming) return;
+            if (_closed || _confirming || _scanFailed) return;
             bool hadImages = fromScan && _list.Items.Cast<ExplorerItem>().Any(row => !row.IsDirectory);
             bool retry = _active == null && _list.SelectedItem is ExplorerItem;
-            var items = ViewerFiles.Filter(_entries, _search.Text, _sort.SelectedIndex);
-            _count.Text = items.Count(row => !row.IsDirectory) + " 枚";
+            var items = Files.Filter(_search.Text, _sort.SelectedIndex);
+            UpdateCount(items.Count(row => !row.IsDirectory));
             Editor.Destination.SetItems(items, _active);
             var selected = _list.SelectedItem as ExplorerItem;
             if (selected != null && !selected.IsDirectory)
@@ -259,9 +268,20 @@ namespace PowerShot.Controllers
                 return;
             }
             var first = items.FirstOrDefault(row => !row.IsDirectory);
-            if (first == null) ClearImage(_search.Text.Trim().Length == 0
+            if (first != null) _list.SelectedItem = first;
+            else if (Files.SkippedFolders > 0)
+                ClearImage("読み込めた範囲に該当する画像はありません。F5 で再試行できます。");
+            else ClearImage(string.IsNullOrWhiteSpace(_search.Text)
                 ? "このフォルダに画像はありません" : "条件に一致する画像はありません");
-            else _list.SelectedItem = first;
+        }
+
+        private void UpdateCount(int count)
+        {
+            _count.Text = count + " 枚";
+            _count.ToolTip = null;
+            if (Files.SkippedFolders == 0) return;
+            _count.Text += "・一部未読";
+            _count.ToolTip = Files.SkippedFolders + " 件のサブフォルダを読み込めませんでした。F5 で再試行してください。";
         }
 
         internal void SelectImage(ExplorerItem item)
@@ -290,7 +310,7 @@ namespace PowerShot.Controllers
                     Bitmap loaded = null;
                     try
                     {
-                        if (ViewerFiles.CanEdit(item.Name))
+                        if (FileNamingLogic.CanEdit(item.Name))
                         {
                             SavedImageSource source = null;
                             loaded = await Task.Run(() => SavedImageSource.Load(item.FullPath, _root, out source));
@@ -352,8 +372,6 @@ namespace PowerShot.Controllers
 
         internal bool HandleKey(KeyEventArgs e)
         {
-            if (e.IsRepeat && (e.Key == Key.Escape || e.Key == Key.Enter || e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control))
-                return true;
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
             {
                 ((TabControl)Window.FindName("EditorTabs")).SelectedIndex = 0;

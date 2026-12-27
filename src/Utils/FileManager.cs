@@ -25,11 +25,11 @@ namespace PowerShot.Utils
         public static string SaveImage(Bitmap bitmap, string directory, string fileName, string format, long jpgQuality)
         {
             bool nameConflict;
-            return SaveImage(bitmap, directory, fileName, format, jpgQuality, out nameConflict);
+            return SaveImage(bitmap, directory, fileName, format, jpgQuality, out nameConflict, createDirectory: true);
         }
 
         public static string SaveImage(Bitmap bitmap, string directory, string fileName, string format,
-            long jpgQuality, out bool nameConflict)
+            long jpgQuality, out bool nameConflict, bool createDirectory)
         {
             nameConflict = false;
             try
@@ -37,7 +37,7 @@ namespace PowerShot.Utils
                 string error = ValidateName(fileName);
                 if (error != null) return error;
 
-                Directory.CreateDirectory(directory);
+                if (createDirectory) Directory.CreateDirectory(directory);
                 if (NameExists(directory, fileName))
                 {
                     nameConflict = true;

@@ -32,6 +32,58 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void ANewPrefixSeesFilesAddedBeforeTheWatcherRefresh()
+        {
+            WithEditor((window, editor) =>
+            {
+                File.WriteAllText(Output("記録_021.png"), "new");
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "記録";
+                Assert.Equal("記録_022.png", editor.Destination.Names.GetFileName());
+            });
+        }
+
+        [Fact]
+        public void ReusingAJpegNameContinuesAcrossAllEditableExtensions()
+        {
+            File.WriteAllText(Output("手順_006.jpg"), "");
+            File.WriteAllText(Output("手順_014.JpEg"), "");
+            WithEditor((window, editor) =>
+            {
+                var list = (ListView)window.FindName("ExplorerListView");
+                list.SelectedItem = list.Items.Cast<ExplorerItem>().Single(row => row.Name == "手順_014.JpEg");
+                Assert.Equal("手順_015.png", editor.Destination.Names.GetFileName());
+            });
+        }
+
+        [Theory]
+        [InlineData(Key.Enter)]
+        [InlineData(Key.Escape)]
+        public void HoldingAKeyCannotAcceptAConflictOrDiscardTheEditor(Key key)
+        {
+            _session.LastPrefix = "記録";
+            WithEditor((window, editor) =>
+            {
+                File.WriteAllText(Output("記録_001.png"), "other");
+                Save(window);
+                Assert.Equal("記録_002.png", editor.Destination.Names.GetFileName());
+                using var source = new System.Windows.Interop.HwndSource(
+                    new System.Windows.Interop.HwndSourceParameters("PowerShot.RepeatTest") { WindowStyle = 0 });
+                var repeat = new KeyEventArgs(Keyboard.PrimaryDevice, source, 1, key)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                // WPF only sets this flag when dispatching a physical keyboard message.
+                typeof(KeyEventArgs).GetMethod("SetRepeat", System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Instance).Invoke(repeat, new object[] { true });
+                Assert.True(repeat.IsRepeat);
+                window.RaiseEvent(repeat);
+                Assert.True(repeat.Handled);
+                Assert.False(editor.Saved);
+                Assert.False(File.Exists(Output("記録_002.png")));
+                Save(window);
+                Assert.True(editor.Saved);
+            });
+        }
+
+        [Fact]
         public void LargeSequenceNeverWrapsToANegativeNameAndRechecksAfterAConflict()
         {
             _session.LastPrefix = "記録";

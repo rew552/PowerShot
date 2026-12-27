@@ -51,6 +51,30 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void TrayDistinguishesHotkeyRegistrationFailureFromPauseAndRecovery()
+        {
+            WpfTest.Run(() =>
+            {
+                using var watcher = Watcher();
+                using var tray = new TrayIcon(watcher, () => { }, () => { });
+                var icon = tray.Notification;
+                Assert.False(icon.Visible);
+                Assert.Contains("クリップボード監視中", icon.Text);
+                Assert.Contains("Shift+PrintScreen 登録失敗", icon.Text);
+                Assert.Contains("再開", icon.Text);
+                Assert.InRange(icon.Text.Length, 1, 63);
+                var toggle = icon.ContextMenuStrip.Items["ToggleMonitoring"];
+                toggle.PerformClick();
+                Assert.DoesNotContain("失敗", icon.Text);
+                Assert.Contains("一時停止中", icon.Text);
+                toggle.PerformClick();
+                Assert.Contains("登録失敗", icon.Text);
+                Assert.DoesNotContain("失敗", TrayIcon.StatusText(false, true));
+                Assert.Contains("ダブルクリック", TrayIcon.StatusText(false, true));
+            });
+        }
+
+        [Fact]
         public void SavedImageMenuIsAvailableWhileMonitoringIsPaused()
         {
             WpfTest.Run(() =>

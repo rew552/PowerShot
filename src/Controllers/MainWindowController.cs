@@ -28,6 +28,7 @@ namespace PowerShot.Controllers
         private CropController _cropController;
         internal AnnotationController Annotations { get; private set; }
         private OverlayController _overlayController;
+        private OverlayRenderer _overlayRenderer = new OverlayRenderer();
         private DispatcherTimer _previewRedrawTimer;
 
         // Window chrome
@@ -204,6 +205,7 @@ namespace PowerShot.Controllers
             _cropController.SetActive(false);
             ((CheckBox)_window.FindName("CropEnableCheckBox")).IsChecked = false;
             _overlayController.ResetImage(_settings);
+            _overlayRenderer = new OverlayRenderer();
 
             _capturedBitmap = bitmap;
             _plainPreviewShown = false;
@@ -306,42 +308,8 @@ namespace PowerShot.Controllers
                 return;
             }
 
-            string format = Destination.Names.GetFormat();
             string fileName = Destination.Names.GetFileName();
-
-            if (Destination.Names.IsSourceName(fileName))
-            {
-                ShowNameConflict();
-                return;
-            }
-
-            string error;
-            bool nameConflict;
-            try
-            {
-                using (Bitmap finalBmp = RenderEditedImage())
-                {
-                    error = FileManager.SaveImage(finalBmp, Destination.OutputDirectory, fileName, format,
-                        _settings.JpegQuality, out nameConflict);
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("保存用の画像を作成できませんでした。\n" + ex.Message,
-                    "PowerShot - 保存エラー", MessageBoxButton.OK, MessageBoxImage.Error);
-                return;
-            }
-
-            if (nameConflict)
-            {
-                ShowNameConflict();
-                return;
-            }
-            if (error != null)
-            {
-                MessageBox.Show(error, "PowerShot - 保存エラー", MessageBoxButton.OK, MessageBoxImage.Error);
-                return;
-            }
+            if (!TrySaveImage(fileName)) return;
 
             if (_viewer != null)
             {
@@ -351,6 +319,50 @@ namespace PowerShot.Controllers
             }
             Saved = true;
             _window.Close();
+        }
+
+        private bool TrySaveImage(string fileName)
+        {
+            if (Destination.Names.IsSourceName(fileName))
+            {
+                ShowNameConflict();
+                return false;
+            }
+
+            string error;
+            bool nameConflict;
+            try
+            {
+                var folder = Destination.OutputFolder;
+                using (var handle = folder.OpenForSave())
+                {
+                    if (handle == null)
+                    {
+                        ((TabControl)_window.FindName("EditorTabs")).SelectedIndex = 0;
+                        Destination.Names.ShowWarning(_viewer == null
+                            ? "保存先を確認できません。フォルダを確認して F5 で更新してください。"
+                            : "保存先を確認できません。元のフォルダを元の場所に戻すか、編集結果をコピーしてください。");
+                        return false;
+                    }
+                    using (Bitmap finalBmp = RenderEditedImage())
+                        error = FileManager.SaveImage(finalBmp, folder.FullPath, fileName, Destination.Names.GetFormat(),
+                            _settings.JpegQuality, out nameConflict, createDirectory: false);
+                }
+            }
+            catch (Exception ex)
+            {
+                error = "保存用の画像を作成できませんでした。\n" + ex.Message;
+                nameConflict = false;
+            }
+
+            if (nameConflict)
+            {
+                ShowNameConflict();
+                return false;
+            }
+            if (error == null) return true;
+            MessageBox.Show(error, "PowerShot - 保存エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
         }
 
         private void ShowNameConflict()
@@ -469,7 +481,7 @@ namespace PowerShot.Controllers
                 ? _cropController.Selection
                 : new Rectangle(0, 0, bmp.Width, bmp.Height);
 
-            OverlayRenderer.Apply(bmp, _settings, bounds);
+            _overlayRenderer.Apply(bmp, _settings, bounds);
             var origin = !isPreview && _settings.CropEnabled
                 ? _cropController.Selection.Location : System.Drawing.Point.Empty;
             AnnotationRenderer.Apply(bmp, Annotations.Items, origin, isPreview ? Annotations.MovingItem : null);
@@ -477,14 +489,17 @@ namespace PowerShot.Controllers
 
         // --- Window-level events ---
 
+        private static bool IsSaveShortcut(Key key)
+        {
+            return key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        }
+
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (_viewer != null && _viewer.HandleKey(e))
-            {
-                e.Handled = true;
-                return;
-            }
-            if (Annotations.TryHistoryShortcut(e.Key, Keyboard.Modifiers, e.OriginalSource, e.IsRepeat))
+            // Accepting a suggested name or closing after cancelling a drag needs a new key press.
+            if ((e.IsRepeat && (e.Key == Key.Escape || e.Key == Key.Enter || IsSaveShortcut(e.Key))) ||
+                (_viewer != null && _viewer.HandleKey(e)) ||
+                Annotations.TryHistoryShortcut(e.Key, Keyboard.Modifiers, e.OriginalSource, e.IsRepeat))
             {
                 e.Handled = true;
                 return;
@@ -507,7 +522,7 @@ namespace PowerShot.Controllers
                 Destination.ReloadDirectory();
                 e.Handled = true;
             }
-            else if ((e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            else if (IsSaveShortcut(e.Key)
                 || (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None
                     && e.OriginalSource == _window.FindName("OverlayTextBox")))
             {

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Numerics;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,6 +29,7 @@ namespace PowerShot.Controllers
         private readonly TextBlock _conflictMessage;
         private DateTime _capturedAt;
         private readonly Func<string> _currentDirectory;
+        internal SequenceManager Sequences { get; set; }
 
         private string _sourcePath;
         private bool _suppress;
@@ -132,20 +134,29 @@ namespace PowerShot.Controllers
         internal void AfterSave()
         {
             // Keep the chosen prefix and propose the next available number for another copy.
+            if (Sequences != null) Sequences.Include(GetFileName());
             Refresh();
         }
 
         public void RefreshIfAutomatic()
         {
             if (!_sequenceEdited) Refresh();
+            else _conflictMessage.Visibility = Visibility.Collapsed;
         }
 
         public void SuggestAfterConflict()
         {
             bool original = IsSourceName(GetFileName());
+            // The file may have appeared before the watcher's next scan.
+            Sequences = null;
             Refresh();
-            _conflictMessage.Text = (original ? "元画像とは別の名前で保存します。" : "同名の項目があります。")
-                + "\n候補を確認し、もう一度保存してください。";
+            ShowWarning((original ? "元画像とは別の名前で保存します。" : "同名の項目があります。")
+                + "\n候補を確認し、もう一度保存してください。");
+        }
+
+        internal void ShowWarning(string message)
+        {
+            _conflictMessage.Text = message;
             _conflictMessage.Visibility = Visibility.Visible;
         }
 
@@ -240,6 +251,16 @@ namespace PowerShot.Controllers
             if (_formatBox != null) _formatBox.IsEnabled = true;
         }
 
+        private BigInteger NextNumber(string prefix)
+        {
+            if (string.IsNullOrWhiteSpace(prefix)) return BigInteger.One;
+            // A user can type before the debounced directory watcher has refreshed the list.
+            string directory = _currentDirectory();
+            if (Sequences == null || !Sequences.IsCurrent(directory))
+                Sequences = SequenceManager.ReadDirectory(directory);
+            return Sequences.Next(prefix);
+        }
+
         private void UpdateSequence()
         {
             int digits = GetDigits();
@@ -255,7 +276,7 @@ namespace PowerShot.Controllers
 
             string effectivePrefix = _prefixBox.Text;
 
-            var seq = SequenceManager.GetNextSequence(_currentDirectory(), effectivePrefix, "");
+            var seq = NextNumber(effectivePrefix);
             string number = seq.ToString("D" + digits);
             if (_sourcePath != null && IsSourceName(FileNamingLogic.GenerateFileName(
                 effectivePrefix, "", number, GetFormat(), _capturedAt)))

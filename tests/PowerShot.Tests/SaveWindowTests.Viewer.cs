@@ -1,5 +1,7 @@
 using System.Drawing.Imaging;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -154,6 +156,47 @@ namespace PowerShot.Tests
             });
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ViewerSaveWaitsForTheOriginalFolderAndKeepsTheEdit(bool replaceFolder)
+        {
+            string folder = Directory.CreateDirectory(Output("作業中")).FullName;
+            string renamed = Output("完了");
+            string source = Path.Combine(folder, "資料.png");
+            var bytes = CreateImageFile(source, ImageFormat.Png);
+            WithViewer((viewer, window, list) =>
+            {
+                ((CheckBox)window.FindName("IncludeSubfolders")).IsChecked = true;
+                WaitFor(() => viewer.CurrentPath == source);
+                SelectTool(window, "RedactTool");
+                Draw(viewer.Editor, 5, 4, 35, 30);
+                string name = viewer.Editor.Destination.Names.GetFileName();
+                Directory.Move(folder, renamed);
+                if (replaceFolder) Directory.CreateDirectory(folder);
+                RefreshList(window);
+                WaitFor(() => ((TextBlock)window.FindName("ViewerCount")).Text == "1 枚");
+
+                Save(window);
+                Assert.Equal(replaceFolder, Directory.Exists(folder));
+                Assert.False(File.Exists(Path.Combine(folder, name)));
+                Assert.False(File.Exists(Path.Combine(renamed, name)));
+                Assert.True(viewer.Editor.HasUnsavedEdits);
+                Assert.Equal(name, viewer.Editor.Destination.Names.GetFileName());
+                Assert.Contains("保存先", ((TextBlock)window.FindName("NameConflictMessage")).Text);
+                viewer.Editor.Annotations.Undo();
+                Assert.Empty(viewer.Editor.Annotations.Items);
+                viewer.Editor.Annotations.Redo();
+
+                if (replaceFolder) Directory.Move(folder, Output("別のフォルダ"));
+                Directory.Move(renamed, folder);
+                Save(window);
+                Assert.False(viewer.Editor.HasUnsavedEdits);
+                Assert.Equal(bytes, File.ReadAllBytes(source));
+                Assert.Equal(Color.Black.ToArgb(), At(PreviewLauncher.LoadImage(Path.Combine(folder, name)), 10, 10).ToArgb());
+            });
+        }
+
         [Fact]
         public void ViewerNestedNamesStayDistinctAndSearchDoesNotChangeTheSaveFolder()
         {
@@ -199,6 +242,82 @@ namespace PowerShot.Tests
                 Assert.Null(Preview(window));
                 Assert.False(((Button)window.FindName("CopyButton")).IsEnabled);
                 Assert.False(((Button)window.FindName("SaveButton")).IsEnabled);
+            });
+        }
+
+        [Fact]
+        public void ViewerNumbersUseTheWholeSourceFolderEvenDuringFilteredRecursiveSearch()
+        {
+            var sub = Directory.CreateDirectory(Output("下位")).FullName;
+            var source = Path.Combine(sub, "画面.png");
+            CreateImageFile(source, ImageFormat.Png);
+            File.WriteAllText(Path.Combine(sub, "画面_編集_015.jpeg"), "");
+            Directory.CreateDirectory(Path.Combine(sub, "画面_編集_016.png"));
+            File.WriteAllText(Output("画面_編集_090.png"), "");
+            WithViewer((viewer, window, list) =>
+            {
+                ((TextBox)window.FindName("ViewerSearch")).Text = "画面.png";
+                ((CheckBox)window.FindName("IncludeSubfolders")).IsChecked = true;
+                WaitFor(() => viewer.CurrentPath == source);
+                var names = viewer.Editor.Destination.Names;
+                Assert.Equal("画面_編集_017.png", names.GetFileName());
+                Save(window);
+                Assert.True(File.Exists(Path.Combine(sub, "画面_編集_017.png")));
+                Assert.Equal("画面_編集_018.png", names.GetFileName());
+                File.WriteAllText(Path.Combine(sub, names.GetFileName()), "other");
+                Save(window);
+                Assert.Equal("画面_編集_019.png", names.GetFileName());
+                Assert.Equal("other", File.ReadAllText(Path.Combine(sub, "画面_編集_018.png")));
+            });
+        }
+
+        [Fact]
+        public void ViewerReportsPartialResultsAndClearsTheWarningOnRecovery()
+        {
+            var hidden = new DirectoryInfo(Output("unavailable"));
+            var rules = _root.GetAccessControl(AccessControlSections.Access);
+            using var user = WindowsIdentity.GetCurrent();
+            rules.AddAccessRule(new FileSystemAccessRule(user.User, FileSystemRights.ListDirectory, AccessControlType.Deny));
+            hidden.Create(rules);
+            try
+            {
+                CreateImageFile(Output("shown.png"), ImageFormat.Png);
+                WithViewer((viewer, window, list) =>
+                {
+                    var count = (TextBlock)window.FindName("ViewerCount");
+                    ((CheckBox)window.FindName("IncludeSubfolders")).IsChecked = true;
+                    WaitFor(() => count.Text == "1 枚・一部未読" && viewer.CurrentPath == Output("shown.png"));
+                    Assert.Contains("F5", count.ToolTip.ToString());
+                    ((TextBox)window.FindName("ViewerSearch")).Text = "no-match";
+                    Assert.Equal("0 枚・一部未読", count.Text);
+                    Assert.Contains("読み込めた範囲", ((TextBlock)window.FindName("ViewerMessage")).Text);
+                    hidden.Delete();
+                    RefreshList(window);
+                    WaitFor(() => count.Text == "0 枚");
+                    Assert.Null(count.ToolTip);
+                });
+            }
+            finally { if (Directory.Exists(hidden.FullName)) hidden.Delete(); }
+        }
+
+        [Fact]
+        public void ViewerFilterDoesNotTurnAFailedScanIntoAnEmptyResult()
+        {
+            WithViewer((viewer, window, list) =>
+            {
+                var count = (TextBlock)window.FindName("ViewerCount");
+                WaitFor(() => count.Text == "0 枚");
+                var moved = Path.Combine(_root.FullName, "変更後");
+                Directory.Move(_settings.SaveFolder, moved);
+                RefreshList(window);
+                WaitFor(() => count.Text == "読込エラー");
+                ((TextBox)window.FindName("ViewerSearch")).Text = "sample";
+                Assert.Equal("読込エラー", count.Text);
+                Assert.Contains("F5", count.ToolTip.ToString());
+                Directory.Move(moved, _settings.SaveFolder);
+                RefreshList(window);
+                WaitFor(() => count.Text == "0 枚");
+                Assert.Null(count.ToolTip);
             });
         }
 

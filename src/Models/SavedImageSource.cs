@@ -13,16 +13,18 @@ namespace PowerShot.Models
         private readonly HashSet<NativeMethods.FileIdInfo> _ids = new HashSet<NativeMethods.FileIdInfo>();
 
         internal string FullPath { get; private set; }
+        internal SaveFolder Folder { get; private set; }
 
         internal SavedImageSource(FileStream stream, string saveFolder)
         {
             FullPath = stream.Name;
+            Folder = new SaveFolder(Path.GetDirectoryName(FullPath));
             var id = NativeMethods.ReadFileId(stream.SafeFileHandle);
             if (id.HasValue) _ids.Add(id.Value);
 
             // Only ancestors below the save root can be selected in the editor.
             string root = saveFolder.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
-            string folder = Path.GetDirectoryName(FullPath);
+            string folder = Folder.FullPath;
             while (folder != null && folder.StartsWith(root, StringComparison.OrdinalIgnoreCase))
             {
                 var identity = NativeMethods.ReadFileIdentity(folder);
@@ -33,8 +35,7 @@ namespace PowerShot.Models
 
         internal static Bitmap Load(string path, string folder, out SavedImageSource source)
         {
-            string extension = Path.GetExtension(path).ToLowerInvariant();
-            if (extension != ".png" && extension != ".jpg" && extension != ".jpeg")
+            if (!FileNamingLogic.CanEdit(path))
                 throw new NotSupportedException("PNG または JPEG の画像を選んでください。");
 
             // Decode only the requested format and copy its pixels into an editable 32-bit bitmap.
@@ -46,7 +47,7 @@ namespace PowerShot.Models
                 {
                     const BitmapCreateOptions options = BitmapCreateOptions.PreservePixelFormat;
                     BitmapDecoder decoder;
-                    if (extension == ".png")
+                    if (Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase))
                         decoder = new PngBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
                     else
                         decoder = new JpegBitmapDecoder(stream, options, BitmapCacheOption.OnLoad);
