@@ -131,9 +131,11 @@ namespace PowerShot.Utils
         // Follow the actual save target. Permit renames during editing, but not while writing.
         internal static SafeFileHandle OpenDirectory(string path, bool saving)
         {
-            const uint FILE_LIST_DIRECTORY = 1;
+            // Creating a file need not grant permission to list its siblings. A metadata-only
+            // handle would not prevent a rename even with FileShare.Delete excluded.
+            const uint FILE_ADD_FILE = 2;
             var share = saving ? FileShare.ReadWrite : FileShare.ReadWrite | FileShare.Delete;
-            return CreateFile(path, saving ? FILE_LIST_DIRECTORY : 0, share, IntPtr.Zero,
+            return CreateFile(path, saving ? FILE_ADD_FILE : 0, share, IntPtr.Zero,
                 FileMode.Open, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
         }
 

@@ -216,9 +216,14 @@ namespace PowerShot.Controllers
         // Only an explicit refresh may change the name the user is about to save.
         internal void ReloadDirectory()
         {
-            // A renamed folder keeps its original watcher even if the same path is recreated.
-            // The viewer always saves next to its original image, even after an explicit refresh.
+            // Only an explicit refresh in the capture editor accepts a new destination at this path.
             if (_viewer == null) _folder = new SaveFolder(CurrentDirectory);
+            ReloadContents();
+        }
+
+        private void ReloadContents()
+        {
+            // A renamed folder keeps its original watcher even if the same path is recreated.
             WatchDirectory();
             if (RefreshExplorer()) Names.RefreshIfAutomatic();
         }
@@ -448,6 +453,22 @@ namespace PowerShot.Controllers
 
         private void DeleteButton_Click(object sender, RoutedEventArgs e)
         {
+            try
+            {
+                RecycleSelected(
+                    msg => MessageBox.Show(_window, msg, "PowerShot - ごみ箱への移動",
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes,
+                    items => RecycleBin.Move(items, new System.Windows.Interop.WindowInteropHelper(_window).Handle));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(_window, "ごみ箱への移動を完了できませんでした。\n" + ex.Message,
+                    "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        internal void RecycleSelected(Func<string, bool> confirm, Action<IList<ExplorerItem>> move)
+        {
             var selectedItems = _explorerListView.SelectedItems.Cast<ExplorerItem>().ToList();
             if (selectedItems.Count == 0 || ContainsProtectedItem(selectedItems)) return;
 
@@ -458,23 +479,16 @@ namespace PowerShot.Controllers
             if (selectedItems.Count > displayLimit) msg += "\nほか " + (selectedItems.Count - displayLimit) + " 件";
             if (selectedItems.Any(item => item.IsDirectory)) msg += "\n\nフォルダ内の項目もすべて移動します。";
 
-            var result = MessageBox.Show(_window, msg, "PowerShot - ごみ箱への移動",
-                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-            if (result != MessageBoxResult.Yes) return;
+            if (!confirm(msg)) return;
 
             try
             {
                 if (ContainsProtectedItem(selectedItems) || selectedItems.Any(item => !item.IsCurrent()))
                     throw new IOException("選択時と同じ項目か確認できないため、移動を中止しました。一覧を確認してください。");
 
-                RecycleBin.Move(selectedItems, new System.Windows.Interop.WindowInteropHelper(_window).Handle);
+                move(selectedItems);
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show(_window, "ごみ箱への移動を完了できませんでした。\n" + ex.Message,
-                    "PowerShot", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally { ReloadDirectory(); }
+            finally { ReloadContents(); }
         }
     }
 }
