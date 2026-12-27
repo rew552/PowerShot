@@ -78,12 +78,26 @@ namespace PowerShot.App
             }
         }
 
+        internal void Show()
+        {
+            // Registration completes after the tray has been constructed.
+            UpdateStatus();
+            Notification.Visible = true;
+        }
+
+        internal static string StatusText(bool paused, bool registered)
+        {
+            if (!paused && !registered)
+                return "PowerShot（クリップボード監視中）\nShift+PrintScreen 登録失敗\n一時停止→再開で再試行";
+            return (paused ? "PowerShot（監視を一時停止中）" : "PowerShot（監視中）")
+                + "\nダブルクリックでビューアを開く";
+        }
+
         private void UpdateStatus()
         {
             bool paused = _watcher.IsPaused;
             Notification.Icon = paused ? _paused : _active;
-            Notification.Text = (paused ? "PowerShot（監視を一時停止中）" : "PowerShot（監視中）")
-                + "\nダブルクリックでビューアを開く";
+            Notification.Text = StatusText(paused, _watcher.CaptureHotkeyRegistered);
             _monitor.Text = paused ? "監視を再開(&P)" : "監視を一時停止(&P)";
         }
 

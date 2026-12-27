@@ -17,6 +17,7 @@ namespace PowerShot.Controllers
         private readonly Window _window;
         private readonly string _scriptDir;
         private SavedImageSource _source;
+        private SaveFolder _folder;
         private readonly ViewerController _viewer;
         private string _rootBoundary;
         private readonly ListView _explorerListView;
@@ -32,10 +33,10 @@ namespace PowerShot.Controllers
         private readonly Button _cancelFolderButton;
 
         internal FileNameComposer Names { get; private set; }
-        internal string CurrentDirectory { get; private set; }
-        internal string OutputDirectory
+        internal string CurrentDirectory { get { return _folder.FullPath; } }
+        internal SaveFolder OutputFolder
         {
-            get { return _viewer != null && _source != null ? Path.GetDirectoryName(_source.FullPath) : CurrentDirectory; }
+            get { return _viewer != null && _source != null ? _source.Folder : _folder; }
         }
         internal FileSystemWatcher Watcher { get; private set; }
 
@@ -48,7 +49,8 @@ namespace PowerShot.Controllers
             _source = source;
             string root = SettingsManager.ResolveSaveFolder(scriptDir, saveFolder);
             _rootBoundary = NormalizePath(root);
-            CurrentDirectory = CanNavigateTo(session.LastDirectory) ? session.LastDirectory : root;
+            string directory = CanNavigateTo(session.LastDirectory) ? session.LastDirectory : root;
+            _folder = source != null && source.Folder.FullPath == directory ? source.Folder : new SaveFolder(directory);
 
             _explorerListView = (ListView)_window.FindName("ExplorerListView");
             _backButton = (Button)_window.FindName("BackButton");
@@ -59,17 +61,18 @@ namespace PowerShot.Controllers
             _newFolderNameTextBox = (TextBox)_window.FindName("NewFolderNameTextBox");
             _createFolderButton = (Button)_window.FindName("CreateFolderButton");
             _cancelFolderButton = (Button)_window.FindName("CancelFolderButton");
-            Names = new FileNameComposer(window, capturedAt, () => OutputDirectory);
-            Names.Initialize(session, source == null ? null : source.FullPath);
+            Names = new FileNameComposer(window, capturedAt, () => OutputFolder.FullPath);
             BindEvents();
             UpdatePathDisplay();
             WatchDirectory();
             if (_viewer == null) RefreshExplorer();
+            Names.Initialize(session, source == null ? null : source.FullPath);
         }
 
         internal void SetViewerSource(SavedImageSource source)
         {
             _source = source;
+            Names.Sequences = source == null ? null : _viewer.Files.SequencesFor(source.Folder.FullPath);
             var file = source == null ? null : source.FullPath;
             Names.Initialize(new SessionState
             {
@@ -150,7 +153,7 @@ namespace PowerShot.Controllers
         private void SetCurrentDirectory(string path)
         {
             if (_viewer != null && !_viewer.LeaveFolder()) return;
-            CurrentDirectory = path;
+            _folder = new SaveFolder(path);
             UpdatePathDisplay();
             WatchDirectory();
             RefreshExplorer();
@@ -214,6 +217,8 @@ namespace PowerShot.Controllers
         internal void ReloadDirectory()
         {
             // A renamed folder keeps its original watcher even if the same path is recreated.
+            // The viewer always saves next to its original image, even after an explicit refresh.
+            if (_viewer == null) _folder = new SaveFolder(CurrentDirectory);
             WatchDirectory();
             if (RefreshExplorer()) Names.RefreshIfAutomatic();
         }
@@ -227,19 +232,15 @@ namespace PowerShot.Controllers
                 return false;
             }
             var error = (TextBlock)_window.FindName("ExplorerError");
-            var items = new List<ExplorerItem>();
             try
             {
-                var dirInfo = new DirectoryInfo(CurrentDirectory);
-
-                items.AddRange(dirInfo.EnumerateDirectories()
-                    .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
-                    .Select(ExplorerItem.FromFileSystemInfo));
-
-                items.AddRange(dirInfo.EnumerateFiles()
-                    .OrderBy(f => f.Name)
-                    .Select(ExplorerItem.FromFileSystemInfo));
-
+                var sequences = new SequenceManager(CurrentDirectory);
+                var items = new DirectoryInfo(CurrentDirectory).EnumerateFileSystemInfos()
+                    .Select(ExplorerItem.FromFileSystemInfo)
+                    .OrderByDescending(item => item.IsDirectory)
+                    .ThenBy(item => item.Name, FileNamingLogic.NameOrder).ToList();
+                foreach (var item in items) sequences.Include(item.Name);
+                Names.Sequences = sequences;
                 SetItems(items);
                 error.Visibility = Visibility.Collapsed;
                 return true;
@@ -247,6 +248,7 @@ namespace PowerShot.Controllers
             catch (Exception ex)
             {
                 if (ex is DirectoryNotFoundException) StopWatchingDirectory();
+                Names.Sequences = null;
                 _explorerListView.ItemsSource = null;
                 error.Text = "一覧を読み込めません。\n保存先を確認して F5 で再試行してください。";
                 error.ToolTip = ex.Message;

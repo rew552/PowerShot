@@ -93,13 +93,28 @@ namespace PowerShot.Tests
             {
                 Assert.Throws<UnauthorizedAccessException>(() => folder.GetFiles());
                 Assert.Throws<UnauthorizedAccessException>(() => ViewerFiles.Scan(folder.FullName, true, default));
-                Assert.Contains(ViewerFiles.Scan(images.FullName, true, default), row => row.Name == "before.png");
+                var partial = ViewerFiles.Scan(images.FullName, true, default);
+                Assert.Contains(partial.Entries, row => row.Name == "before.png");
+                Assert.Equal(1, partial.SkippedFolders);
             }
             finally { folder.Delete(); }
 
             folder.Create();
             File.WriteAllText(Path.Combine(folder.FullName, "after.png"), "");
-            Assert.Equal("after.png", Assert.Single(ViewerFiles.Scan(folder.FullName, true, default)).Name);
+            var recovered = ViewerFiles.Scan(folder.FullName, true, default);
+            Assert.Equal("after.png", Assert.Single(recovered.Entries).Name);
+            Assert.Equal(0, recovered.SkippedFolders);
+        }
+
+        [Fact]
+        public void NameSortPreservesSequenceOrderWhenItOutgrowsTheChosenWidth()
+        {
+            string[] names = { "手順_009.png", "手順_100.png", "手順_999.png", "手順_1000.png",
+                "手順_123456789012345678901234567890.png" };
+            foreach (var name in names.Reverse()) File.WriteAllText(Path.Combine(_testDir, name), "");
+            var rows = ViewerFiles.Scan(_testDir, false, default);
+            Assert.Equal(names, rows.Filter("", 0).Select(row => row.Name));
+            Assert.Equal(names.Reverse(), rows.Filter("", 1).Select(row => row.Name));
         }
 
         [Fact]
@@ -119,15 +134,15 @@ namespace PowerShot.Tests
                 File.WriteAllText(Path.Combine(_testDir, name), "example");
 
             var local = ViewerFiles.Scan(_testDir, false, default);
-            Assert.Equal(4, local.Count(row => !row.IsDirectory));
-            Assert.DoesNotContain(local, row => row.Name.StartsWith("skip"));
+            Assert.Equal(4, local.Entries.Count(row => !row.IsDirectory));
+            Assert.DoesNotContain(local.Entries, row => row.Name.StartsWith("skip"));
             var all = ViewerFiles.Scan(_testDir, true, default);
-            var matches = ViewerFiles.Filter(all, "sHoT #1 %20", 2).Where(row => !row.IsDirectory).ToList();
+            var matches = all.Filter("sHoT #1 %20", 2).Where(row => !row.IsDirectory).ToList();
             Assert.Equal(new[] { b, a }, matches.Select(item => item.FullPath));
             Assert.Equal(new[] { @"B\共通\" + file, @"A\共通\" + file }, matches.Select(item => item.DisplayName));
-            Assert.Equal(a, ViewerFiles.Filter(all, "shot", 3).First(row => !row.IsDirectory).FullPath);
+            Assert.Equal(a, all.Filter("shot", 3).First(row => !row.IsDirectory).FullPath);
             var onlyA = ViewerFiles.Scan(Path.Combine(_testDir, "A"), true, default);
-            Assert.Equal(a, Assert.Single(onlyA.Where(row => !row.IsDirectory)).FullPath);
+            Assert.Equal(a, Assert.Single(onlyA.Entries.Where(row => !row.IsDirectory)).FullPath);
             Assert.Throws<OperationCanceledException>(() => ViewerFiles.Scan(_testDir, true, new CancellationToken(true)));
         }
     }

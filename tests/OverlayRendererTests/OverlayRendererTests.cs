@@ -1,6 +1,8 @@
 using System;
 using System.Drawing;
 using System.Reflection;
+using PowerShot.Models;
+using PowerShot.Utils;
 using Xunit;
 
 namespace PowerShot.Tests
@@ -8,6 +10,28 @@ namespace PowerShot.Tests
     public class OverlayRendererTests
     {
         private const float Padding = 12f;
+
+        [Fact]
+        public void SystemInfoIsRequestedOnlyWhenEnabledAndStaysWithItsImage()
+        {
+            var settings = AppSettings.Default();
+            int reads = 0;
+            string GetInfo() => ++reads == 1 ? "IP: 192.0.2.1" : "IP: 192.0.2.2";
+            var first = new OverlayRenderer(GetInfo);
+            var second = new OverlayRenderer(GetInfo);
+            using var image = new Bitmap(320, 120);
+            var bounds = new Rectangle(0, 0, image.Width, image.Height);
+            settings.OverlayEnabled = true;
+            first.Apply(image, settings, bounds);
+            Assert.Equal(0, reads);
+            settings.EmbedSysInfo = true;
+            first.Apply(image, settings, bounds);
+            first.Apply(image, settings, bounds);
+            Assert.Equal(1, reads);
+            second.Apply(image, settings, bounds);
+            first.Apply(image, settings, bounds);
+            Assert.Equal(2, reads);
+        }
 
         private static PointF InvokeGetPosition(SizeF textSize, Rectangle bounds, string position, float padding)
         {

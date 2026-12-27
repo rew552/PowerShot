@@ -494,6 +494,32 @@ namespace PowerShot.Tests
         }
 
         [Fact]
+        public void SaveRequiresExplicitRefreshAfterDestinationReplacement()
+        {
+            WithEditor((window, editor) =>
+            {
+                ((TextBox)window.FindName("PrefixTextBox")).Text = "手入力";
+                ((TextBox)window.FindName("SequenceTextBox")).Text = "042";
+                Directory.Move(_settings.SaveFolder, Path.Combine(_root.FullName, "変更後"));
+                Directory.CreateDirectory(_settings.SaveFolder);
+                editor.Destination.RefreshExplorer(); // Automatic list updates cannot approve the new folder.
+                Save(window);
+                Assert.False(editor.Saved);
+                Assert.Empty(Directory.GetFiles(_settings.SaveFolder));
+                var warning = (TextBlock)window.FindName("NameConflictMessage");
+                Assert.Equal(Visibility.Visible, warning.Visibility);
+                Assert.Contains("F5", warning.Text);
+
+                RefreshList(window);
+                Assert.Equal(Visibility.Collapsed, warning.Visibility);
+                Assert.Equal("手入力_042.png", editor.Destination.Names.GetFileName());
+                Save(window);
+                Assert.True(editor.Saved);
+                Assert.True(File.Exists(Output("手入力_042.png")));
+            });
+        }
+
+        [Fact]
         public void RefreshAfterFolderIsReplacedFollowsTheNewDirectory()
         {
             File.WriteAllText(Output("古い.png"), "old");

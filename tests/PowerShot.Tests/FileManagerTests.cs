@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using Xunit;
+using PowerShot.Models;
 using PowerShot.Utils;
 
 namespace PowerShot.Tests
@@ -19,6 +20,25 @@ namespace PowerShot.Tests
         {
             if (Directory.Exists(_testDir))
                 Directory.Delete(_testDir, true);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SaveFolderBlocksRenameOnlyWhileSaving(bool trailingSeparator)
+        {
+            string path = Directory.CreateDirectory(Path.Combine(_testDir, "save")).FullName;
+            var folder = new SaveFolder(path + (trailingSeparator ? @"\" : ""));
+            File.WriteAllText(Path.Combine(path, "other.txt"), "change");
+            string moved = Path.Combine(_testDir, "moved");
+            using (var handle = folder.OpenForSave())
+            {
+                Assert.NotNull(handle);
+                var error = Record.Exception(() => Directory.Move(path, moved));
+                Assert.True(error is IOException or UnauthorizedAccessException);
+            }
+            Directory.Move(path, moved);
+            Assert.Null(folder.OpenForSave());
         }
 
         [Fact]

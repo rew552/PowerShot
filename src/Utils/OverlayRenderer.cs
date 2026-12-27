@@ -12,7 +12,7 @@ using PowerShot.Models;
 
 namespace PowerShot.Utils
 {
-    internal static class OverlayRenderer
+    internal sealed class OverlayRenderer
     {
         private const float FontSizeRatio = 0.022f;
         private const float PaddingRatio = 0.015f;
@@ -24,10 +24,15 @@ namespace PowerShot.Utils
         private const string FontFamily = "Segoe UI";
         private const string DefaultPosition = "TopLeft";
 
-        // Cached: hostname/IP rarely change within a session; DNS calls are slow.
-        private static string _cachedSystemInfo;
+        // Preview, copy and save must agree, even if the network changes during an edit.
+        private readonly Lazy<string> _systemInfo;
 
-        public static void Apply(Bitmap bmp, AppSettings settings, Rectangle bounds)
+        internal OverlayRenderer(Func<string> readSystemInfo = null)
+        {
+            _systemInfo = new Lazy<string>(readSystemInfo ?? GetSystemInfoString);
+        }
+
+        public void Apply(Bitmap bmp, AppSettings settings, Rectangle bounds)
         {
             if (settings == null || !settings.OverlayEnabled) return;
 
@@ -35,7 +40,7 @@ namespace PowerShot.Utils
 
             if (settings.EmbedSysInfo)
             {
-                AddOverlay(overlays, settings.SysInfoPosition, GetSystemInfoString());
+                AddOverlay(overlays, settings.SysInfoPosition, _systemInfo.Value);
             }
             if (!string.IsNullOrWhiteSpace(settings.OverlayText))
             {
@@ -71,9 +76,8 @@ namespace PowerShot.Utils
             }
         }
 
-        public static string GetSystemInfoString()
+        private static string GetSystemInfoString()
         {
-            if (_cachedSystemInfo != null) return _cachedSystemInfo;
             try
             {
                 string host = Dns.GetHostName();
@@ -87,14 +91,12 @@ namespace PowerShot.Utils
                     .ToList();
 
                 string ipStr = ips.Count > 0 ? string.Join(", ", ips.ToArray()) : "N/A";
-                _cachedSystemInfo = string.Format("Host: {0} | User: {1} | IP: {2}", fqdn, user, ipStr);
-                return _cachedSystemInfo;
+                return string.Format("Host: {0} | User: {1} | IP: {2}", fqdn, user, ipStr);
             }
             catch (Exception ex)
             {
                 Console.WriteLine("  [Error] システム情報の取得に失敗しました: " + ex.Message);
-                _cachedSystemInfo = "System Info Error";
-                return _cachedSystemInfo;
+                return "System Info Error";
             }
         }
 

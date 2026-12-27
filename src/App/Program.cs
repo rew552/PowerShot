@@ -119,7 +119,7 @@ namespace PowerShot.App
             using (var tray = new TrayIcon(watcher, showViewer, () => RequestExit(app, watcher, viewer)))
             {
                 watcher.Start();
-                tray.Notification.Visible = true;
+                tray.Show();
 
                 // A direct PowerShell launch may still have a console. Shut down on the UI thread.
                 ConsoleCancelEventHandler cancel = (sender, e) =>
